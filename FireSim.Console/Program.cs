@@ -62,6 +62,7 @@ OverlayMode currentOverlay = OverlayMode.Fire;
 bool isPaused = false;
 
 // Add after creating the simulation, before the loop
+ConsoleRenderer.EnableAnsiSupport();
 Console.CursorVisible = false;
 
 while (true) 
@@ -76,7 +77,6 @@ while (true)
             case ConsoleKey.F:
                 currentOverlay = OverlayMode.Fire;
                 break;
-
             case ConsoleKey.H:
                 currentOverlay = OverlayMode.Height;
                 break;

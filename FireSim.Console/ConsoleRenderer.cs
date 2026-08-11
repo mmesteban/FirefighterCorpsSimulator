@@ -1,7 +1,8 @@
-﻿using FireSim.Core.Models;
+using FireSim.Core.Models;
 using FireSim.Core.Enums;
 using FireSim.Core;
 using System;
+using System.Runtime.InteropServices;
 using System.Text;
 
 
@@ -15,188 +16,201 @@ namespace FireSim.ConsoleUI
         Heatmap
     }
 
-    public static class ConsoleRenderer 
+    public static class ConsoleRenderer
     {
-        //Struct to hold char and char colour
+        private readonly struct RgbColor
+        {
+            public readonly byte R, G, B;
+            public RgbColor(byte r, byte g, byte b) { R = r; G = g; B = b; }
+
+            public static bool operator ==(RgbColor a, RgbColor b) => a.R == b.R && a.G == b.G && a.B == b.B;
+            public static bool operator !=(RgbColor a, RgbColor b) => !(a == b);
+            public override bool Equals(object? obj) => obj is RgbColor other && this == other;
+            public override int GetHashCode() => HashCode.Combine(R, G, B);
+        }
+
+        // Struct to hold char and char colour
         private struct ColoredChar
         {
             public char Character;
-            public ConsoleColor Color;
+            public RgbColor Color;
+        }
+
+        // Palette matching the previous ConsoleColor scheme, expressed as RGB
+        private static readonly RgbColor CyanColor = new(0, 255, 255);
+        private static readonly RgbColor RedColor = new(255, 0, 0);
+        private static readonly RgbColor DarkGrayColor = new(128, 128, 128);
+        private static readonly RgbColor YellowColor = new(255, 255, 0);
+
+        // Control points for a smooth heat gradient, one every 20 degrees,
+        // following the same colour progression as the original discrete heatmap.
+        private static readonly RgbColor[] HeatGradientStops =
+        {
+            new(0, 128, 0),     // 0   - Cool (dark green)
+            new(0, 255, 0),     // 20  - Cool-moderate (green)
+            new(128, 128, 0),   // 40  - Warming (dark yellow)
+            new(255, 255, 0),   // 60  - Warm (yellow)
+            new(128, 0, 0),     // 80  - Getting hot (dark red)
+            new(255, 0, 0),     // 100 - Hot (red)
+            new(255, 0, 255),   // 120 - Very hot (magenta)
+            new(128, 0, 128),   // 140 - Extremely hot (dark magenta)
+            new(0, 0, 128),     // 160 - Intense heat (dark blue)
+            new(0, 0, 255),     // 180 - Maximum heat (blue)
+            new(0, 128, 128),   // 200 - Beyond maximum (dark cyan)
+            new(0, 255, 255),   // 220 - Extreme (cyan)
+            new(192, 192, 192), // 240 - White hot approaching (gray)
+            new(128, 128, 128), // 260 - Near white hot (dark gray)
+            new(255, 255, 255), // 280 - White hot (white)
+            new(255, 255, 255), // 300 - Maximum white hot (white)
+        };
+        private const float HeatGradientStep = 20f;
+
+        private const string AnsiHome = "\x1b[H";
+        private const string AnsiReset = "\x1b[0m";
+        private const string AnsiClearToEol = "\x1b[K";
+        private const string AnsiClearToEnd = "\x1b[J";
+
+        private const int STD_OUTPUT_HANDLE = -11;
+        private const uint ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr GetStdHandle(int nStdHandle);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
+
+        // Turns on ANSI/VT escape sequence support for classic Windows consoles
+        // (Windows Terminal has it on by default, but conhost.exe needs this).
+        public static void EnableAnsiSupport()
+        {
+            if (!OperatingSystem.IsWindows())
+                return;
+
+            var handle = GetStdHandle(STD_OUTPUT_HANDLE);
+            if (handle != IntPtr.Zero && GetConsoleMode(handle, out uint mode))
+            {
+                SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+            }
         }
 
         public static void Draw(Simulation simulation, OverlayMode overlayMode = OverlayMode.Fire, bool isPaused = false)
         {
-            // Reset cursor to top-left instead of clearing
-            Console.SetCursorPosition(0, 0);
-            
-            // Use StringBuilder for better performance
-            var sb = new StringBuilder();
+            var frame = new StringBuilder();
 
-            // Display overlay mode and controls
-            sb.AppendLine();
-            sb.AppendLine($"Overlay: {overlayMode} | {(isPaused ? "[PAUSED]" : "[PLAYING]")}");
-            sb.AppendLine();
-            sb.AppendLine("[F] Fire  [H] Height  [M] Moisture  [SPACE] Pause  [→] Step");
-            sb.AppendLine("-------------------------------------------------------------------------");
-            sb.AppendLine();
+            // Move cursor home instead of clearing; each line clears its own
+            // trailing remainder below, so nothing is ever left over from a
+            // previous, longer frame.
+            frame.Append(AnsiHome);
 
-            // Write header without color changes
-            Console.ForegroundColor = ConsoleColor.Cyan;
-            Console.Write(sb.ToString());
-            Console.ResetColor();
-            sb.Clear();
+            // Header and controls
+            AppendColoredLine(frame, "", CyanColor);
+            AppendColoredLine(frame, $"Overlay: {overlayMode} | {(isPaused ? "[PAUSED]" : "[PLAYING]")}", CyanColor);
+            AppendColoredLine(frame, "", CyanColor);
+            AppendColoredLine(frame, "[F] Fire  [H] Height  [M] Moisture  [SPACE] Pause  [→] Step", CyanColor);
+            AppendColoredLine(frame, "-------------------------------------------------------------------------", CyanColor);
+            AppendColoredLine(frame, "", CyanColor);
 
-            //Display the map based on the selected overlay mode
+            // Display the map based on the selected overlay mode
             var map = simulation.Map;
-            
+
             // Pre-calculate all colors and characters
             var mapData = new ColoredChar[map.Height, map.Width];
-            
+
             for (int y = 0; y < map.Height; y++)
             {
                 for (int x = 0; x < map.Width; x++)
                 {
                     var cell = map.Cells[x, y];
-                    
+
                     if (overlayMode == OverlayMode.Height)
                     {
                         mapData[y, x].Character = GetHeightChar(cell.Height, map);
-                        //mapData[y, x].Color = GetHeightColor(cell.Height, map);
                         mapData[y, x].Color = GetHeatmapColor(cell.Heat);
                     }
                     else if (overlayMode == OverlayMode.Moisture)
                     {
                         mapData[y, x].Character = GetMoistureChar(cell.Moisture);
-                        //mapData[y, x].Color = GetMoistureColor(cell.Moisture);
                         mapData[y, x].Color = GetHeatmapColor(cell.Heat);
                     }
                     else //(overlayMode == OverlayMode.Fire)
                     {
                         mapData[y, x].Character = GetFireStateChar(cell.FireState);
-                        //mapData[y, x].Color = GetFireColor(cell.FireState);
                         mapData[y, x].Color = GetHeatmapColor(cell.Heat);
-
                     }
                 }
             }
 
-            // Render with minimal color changes
-            ConsoleColor currentColor = ConsoleColor.White;
+            // Render with minimal color escape codes: only emit one when it changes
+            RgbColor? currentColor = null;
             for (int y = 0; y < map.Height; y++)
             {
                 for (int x = 0; x < map.Width; x++)
                 {
                     var coloredChar = mapData[y, x];
-                    
-                    // Only change color when needed
-                    if (coloredChar.Color != currentColor)
+
+                    if (currentColor is null || coloredChar.Color != currentColor.Value)
                     {
-                        // Write accumulated buffer first
-                        if (sb.Length > 0)
-                        {
-                            Console.Write(sb.ToString());
-                            sb.Clear();
-                        }
-                        
                         currentColor = coloredChar.Color;
-                        Console.ForegroundColor = currentColor;
+                        AppendAnsiColor(frame, currentColor.Value);
                     }
-                    
-                    sb.Append(coloredChar.Character);
+
+                    frame.Append(coloredChar.Character);
                 }
-                
-                sb.AppendLine();
-            }
-            
-            // Write remaining buffer
-            if (sb.Length > 0)
-            {
-                Console.Write(sb.ToString());
-                sb.Clear();
+
+                frame.Append(AnsiReset).Append(AnsiClearToEol).Append('\n');
+                currentColor = null;
             }
 
-            Console.ResetColor();
+            // Display the statistics of the simulation
+            AppendColoredLine(frame, "");
+            AppendColoredLine(frame, $"Tick {simulation.CurrentTick}");
 
-            //Display the statistics of the simulation
-            sb.AppendLine();
-            sb.AppendLine($"Tick {simulation.CurrentTick}");
-            sb.Append("Burning: ");
-            Console.Write(sb.ToString());
-            sb.Clear();
-            
-            Console.ForegroundColor = ConsoleColor.Red;
-            Console.Write(simulation.GetBurningCells());
-            Console.ResetColor();
-            Console.WriteLine();
-            
-            sb.Append("Burned: ");
-            Console.Write(sb.ToString());
-            sb.Clear();
-            
-            Console.ForegroundColor = ConsoleColor.DarkGray;
-            Console.Write(simulation.GetBurnedCells());
-            Console.ResetColor();
-            Console.WriteLine();
-            
-            sb.Append("Heating: ");
-            Console.Write(sb.ToString());
-            sb.Clear();
-            
-            Console.ForegroundColor = ConsoleColor.Yellow;
-            Console.Write(simulation.GetHeatingCells());
-            Console.ResetColor();
-            Console.WriteLine();
+            AppendLabelledStat(frame, "Burning: ", simulation.GetBurningCells().ToString(), RedColor);
+            AppendLabelledStat(frame, "Burned: ", simulation.GetBurnedCells().ToString(), DarkGrayColor);
+            AppendLabelledStat(frame, "Heating: ", simulation.GetHeatingCells().ToString(), YellowColor);
 
-            sb.AppendLine();
-            sb.AppendLine("Wind stats:");
-            sb.AppendLine($"Wind: {simulation.Weather.WindSpeed} km/h");
-            sb.AppendLine($"Direction: {simulation.Weather.WindDirectionDegrees}°");
-            sb.AppendLine($"Max wind factor seen: {simulation.MaxWindFactorSeen}");
-            sb.AppendLine($"Min wind factor seen: {simulation.MinWindFactorSeen}");
-            
-            Console.Write(sb.ToString());
+            AppendColoredLine(frame, "");
+            AppendColoredLine(frame, "Wind stats:");
+            AppendColoredLine(frame, $"Wind: {simulation.Weather.WindSpeed} km/h");
+            AppendColoredLine(frame, $"Direction: {simulation.Weather.WindDirectionDegrees}°");
+            AppendColoredLine(frame, $"Max wind factor seen: {simulation.MaxWindFactorSeen}");
+            AppendColoredLine(frame, $"Min wind factor seen: {simulation.MinWindFactorSeen}");
+
+            // Wipe anything left over below the frame (e.g. after a terminal resize)
+            frame.Append(AnsiClearToEnd);
+
+            Console.Out.Write(frame.ToString());
         }
 
-        private static ConsoleColor GetFireColor(FireState fireState)
+        private static void AppendAnsiColor(StringBuilder sb, RgbColor color)
         {
-            return fireState switch
-            {
-                FireState.Unburned => ConsoleColor.Green,
-                FireState.Heating => ConsoleColor.Yellow,
-                FireState.Burning => ConsoleColor.Red,
-                FireState.Burned => ConsoleColor.DarkGray,
-                _ => ConsoleColor.White
-            };
+            sb.Append("\x1b[38;2;").Append(color.R).Append(';').Append(color.G).Append(';').Append(color.B).Append('m');
         }
 
-        private static ConsoleColor GetHeightColor(float height, GridMap map)
+        private static void AppendColoredLine(StringBuilder sb, string text, RgbColor? color = null)
         {
-            float normalizedHeight = height - map.MinHeight;
-            float heightRange = map.MaxHeight - map.MinHeight;
-            float ratio = normalizedHeight / heightRange;
-
-            // Color gradient from blue (low) to white (high)
-            return ratio switch
+            if (color.HasValue)
             {
-                < 0.2f => ConsoleColor.DarkBlue,
-                < 0.4f => ConsoleColor.Blue,
-                < 0.6f => ConsoleColor.Cyan,
-                < 0.8f => ConsoleColor.Gray,
-                _ => ConsoleColor.White
-            };
+                AppendAnsiColor(sb, color.Value);
+                sb.Append(text).Append(AnsiReset);
+            }
+            else
+            {
+                sb.Append(text);
+            }
+
+            sb.Append(AnsiClearToEol).Append('\n');
         }
 
-        private static ConsoleColor GetMoistureColor(float moisture)
+        private static void AppendLabelledStat(StringBuilder sb, string label, string value, RgbColor valueColor)
         {
-            // Color gradient from red (dry) to blue (wet)
-            return moisture switch
-            {
-                < 0.2f => ConsoleColor.Red,
-                < 0.4f => ConsoleColor.Yellow,
-                < 0.6f => ConsoleColor.Green,
-                < 0.8f => ConsoleColor.Cyan,
-                _ => ConsoleColor.Blue
-            };
+            sb.Append(label);
+            AppendAnsiColor(sb, valueColor);
+            sb.Append(value).Append(AnsiReset);
+            sb.Append(AnsiClearToEol).Append('\n');
         }
 
         public static char GetFireStateChar(FireState fireState)
@@ -215,9 +229,9 @@ namespace FireSim.ConsoleUI
         {
             // Character progression from sparse to dense (increasing visual "fullness")
             char[] heightChars = { ' ', '.', '·', ':', '-', '=', '+', '*', '#', '█' };
-            
+
             float normalizedHeight = height - map.MinHeight;
-            
+
             // Check each percentile threshold
             for (int i = 0; i < map.Heightpercentiles.Length; i++)
             {
@@ -226,14 +240,14 @@ namespace FireSim.ConsoleUI
                     return heightChars[i];
                 }
             }
-            
+
             // If height is in the top 10% (above all percentiles), return the densest character
             return heightChars[9];
         }
 
         public static char GetMoistureChar(float moisture)
         {
-            //NOTE: Moisture always to be a float between the 
+            //NOTE: Moisture always to be a float between the
             if (moisture < 0.1f) return '0';
             else if (moisture < 0.2f) return '1';
             else if (moisture < 0.3f) return '2';
@@ -246,12 +260,10 @@ namespace FireSim.ConsoleUI
             else return '9';
         }
 
-
-        //TODO: implement the heat preview by colouring the char
         //Declares the char colour by the heat value of the cell.
         public static char GetHeatmapChar(float heat)
         {
-            //NOTE: Heat always to be a float between the 
+            //NOTE: Heat always to be a float between the
             if (heat < 20f)
                 return '0';
             else if (heat < 40f)
@@ -274,28 +286,25 @@ namespace FireSim.ConsoleUI
                 return '9';
         }
 
-        public static ConsoleColor GetHeatmapColor(float heat) 
+        // Smoothly interpolates between the heat gradient stops instead of
+        // jumping between a fixed set of 16 named colors.
+        private static RgbColor GetHeatmapColor(float heat)
         {
-            return heat switch
-            {
-                < 20f => ConsoleColor.DarkGreen,     // 0-20: Cool (dark green)
-                < 40f => ConsoleColor.Green,         // 20-40: Cool-moderate (green)
-                < 60f => ConsoleColor.DarkYellow,    // 40-60: Warming (dark yellow)
-                < 80f => ConsoleColor.Yellow,        // 60-80: Warm (yellow)
-                < 100f => ConsoleColor.DarkRed,      // 80-100: Getting hot (dark red)
-                < 120f => ConsoleColor.Red,          // 100-120: Hot (red)
-                < 140f => ConsoleColor.Magenta,      // 120-140: Very hot (magenta)
-                < 160f => ConsoleColor.DarkMagenta,  // 140-160: Extremely hot (dark magenta)
-                < 180f => ConsoleColor.DarkBlue,     // 160-180: Intense heat (dark blue)
-                < 200f => ConsoleColor.Blue,         // 180-200: Maximum heat (blue)
-                < 220f => ConsoleColor.DarkCyan,     // 200-220: Beyond maximum (dark cyan)
-                < 240f => ConsoleColor.Cyan,         // 220-240: Extreme (cyan)
-                < 260f => ConsoleColor.Gray,         // 240-260: White hot approaching (gray)
-                < 280f => ConsoleColor.DarkGray,     // 260-280: Near white hot (dark gray)
-                < 300f => ConsoleColor.White,        // 280-300: White hot (white)
-                _ => ConsoleColor.White              // 300+: Maximum white hot
-            };
+            float clamped = Math.Clamp(heat, 0f, (HeatGradientStops.Length - 1) * HeatGradientStep);
+
+            int index = (int)(clamped / HeatGradientStep);
+            if (index >= HeatGradientStops.Length - 1)
+                return HeatGradientStops[^1];
+
+            float t = (clamped - index * HeatGradientStep) / HeatGradientStep;
+
+            var a = HeatGradientStops[index];
+            var b = HeatGradientStops[index + 1];
+
+            return new RgbColor(
+                (byte)(a.R + (b.R - a.R) * t),
+                (byte)(a.G + (b.G - a.G) * t),
+                (byte)(a.B + (b.B - a.B) * t));
         }
     }
 }
-
