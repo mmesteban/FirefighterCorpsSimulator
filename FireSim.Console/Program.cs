@@ -40,7 +40,7 @@ using FireSim.Core.Models;
 //ScenarioFactory.SetUniformMoisture(simulation, 0.6f);//Circle like 
 //Circle like 
 //Test C: Wet barrier
-//var simulation = ScenarioFactory.CreateFlatGrassland(80, 40);
+var simulation = ScenarioFactory.CreateFlatGrassland(80, 40);
 //ScenarioFactory.SetUniformMoisture(simulation, 0.2f);//Circle like 
 //ScenarioFactory.SetMoistureBarrier(simulation, 0.95f, 0, 79, 18, 19);
 //ScenarioFactory.SetMoistureBarrier(simulation, 0.95f, 38, 39, 0, 39);
