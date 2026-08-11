@@ -1,0 +1,90 @@
+﻿using FireSim.Core.Models;
+using FireSim.Core.Enums;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace FireSim.Core.Factories
+{
+    /// <summary>
+    /// Factroy class for creating simulation scenarios.
+    /// </summary>
+    public static class ScenarioFactory
+    {
+
+        /// <summary>
+        /// Creates a flat grassland scenario with a 100x100 grid map, all cells set to grass vegetation and height 0, and default weather conditions.
+        /// </summary>
+        /// <returns></returns>
+        public static Simulation CreateFlatGrassland(int xSize, int ySize, float windSpeed = 0, float windDirectionDegrees = 0)
+        {
+            // TODO: Implement cell size and resolution settings. 
+            // Cell size will also affect fire spread rate!
+            var map = new GridMap(xSize, ySize);
+
+            foreach (var cell in map.Cells)
+            {
+                cell.Vegetation = VegetationType.Grass;
+                cell.Height = 0;
+            }
+
+            var weather = new WeatherState();
+            weather.WindSpeed = windSpeed;
+            weather.WindDirectionDegrees = windDirectionDegrees;
+
+            return new Simulation(map, weather);
+        }
+
+        // DEBUGGING and testing how well slope and height is implmented
+        public static Simulation CreateSlopeScenario(int xSize, int ySize, float windSpeed = 0, float windDirectionDegrees = 0)
+        {
+            var map = new GridMap(xSize, ySize);
+
+            foreach (var cell in map.Cells)
+            {
+                cell.Vegetation = VegetationType.Grass;
+                cell.Height = 0;
+            }
+
+            for (int i = 0; i < map.Width; i++)
+            {
+                for (int j = 0; j < map.Height; j++)
+                {
+                    map.Cells[i, j].Height = i * 10f;
+                    map.Cells[i, j].Vegetation = VegetationType.Grass;
+                }
+            }
+
+            var weather = new WeatherState();
+            weather.WindSpeed = windSpeed;
+            weather.WindDirectionDegrees = windDirectionDegrees;
+
+            return new Simulation(map, weather);
+
+        }
+
+
+        // DEBUGGING and testing how well moisture is implmented
+        public static void SetUniformMoisture(Simulation simulation, float moisture)
+        {
+            foreach (var cell in simulation.Map.Cells)
+            {
+                cell.Moisture = moisture;
+            }
+        }
+
+        public static void SetMoistureBarrier(Simulation simulation, float moisture, int startX, int endX, int startY, int endY)
+        {
+            for (int i = startX; i <= endX; i++)
+            {
+                for (int j = startY; j <= endY; j++)
+                {
+                    simulation.Map.Cells[i, j].Moisture = moisture;
+                }
+            }
+        }
+
+    }
+}
