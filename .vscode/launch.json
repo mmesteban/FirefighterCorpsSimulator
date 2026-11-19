@@ -1,0 +1,17 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "FireSim.Console",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build",
+      "program": "${workspaceFolder}/FireSim.Console/bin/Debug/net8.0/FireSim.Console.dll",
+      "args": [],
+      "cwd": "${workspaceFolder}/FireSim.Console",
+      // Must be a real terminal: Console.KeyAvailable/ReadKey throw in the Debug Console.
+      "console": "integratedTerminal",
+      "stopAtEntry": false
+    }
+  ]
+}
