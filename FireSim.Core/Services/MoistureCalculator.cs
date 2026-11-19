@@ -2,13 +2,15 @@
 
 public static class MoistureCalculator
 {
-    public static float GetMoistureFactor(float moisture)
+    /// <summary>
+    /// Heat-transfer multiplier for the target cell's moisture, relative to its fuel's
+    /// moisture of extinction: 1 when dry, falling linearly to 0 at (or above) extinction.
+    /// </summary>
+    public static float GetMoistureFactor(float moisture, float moistureOfExtinction)
     {
-        float factor =1f -(moisture * 0.9f);
+        if (moistureOfExtinction <= 0f)
+            return 0f;
 
-        //return Math.Clamp(factor, 0.1f, 1f);
-        // There is no real need to clamp it down. 
-        // Moisture is a float between 0 and 1.
-        return factor;
+        return Math.Clamp(1f - moisture / moistureOfExtinction, 0f, 1f);
     }
 }

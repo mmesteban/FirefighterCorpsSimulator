@@ -26,7 +26,7 @@ namespace FireSim.Core.Factories
 
             foreach (var cell in map.Cells)
             {
-                cell.Vegetation = VegetationType.Grass;
+                cell.Fuel = FuelCatalog.Grass;
                 cell.Height = 0;
             }
             map.RecomputeHeightStats();
@@ -49,7 +49,7 @@ namespace FireSim.Core.Factories
 
             foreach (var cell in map.Cells)
             {
-                cell.Vegetation = VegetationType.Grass;
+                cell.Fuel = FuelCatalog.Grass;
                 cell.Height = 0;
             }
 
@@ -58,7 +58,7 @@ namespace FireSim.Core.Factories
                 for (int j = 0; j < map.Height; j++)
                 {
                     map.Cells[i, j].Height = i * risePerCell;
-                    map.Cells[i, j].Vegetation = VegetationType.Grass;
+                    map.Cells[i, j].Fuel = FuelCatalog.Grass;
                 }
             }
             map.RecomputeHeightStats();
@@ -88,6 +88,21 @@ namespace FireSim.Core.Factories
                 for (int j = startY; j <= endY; j++)
                 {
                     simulation.Map.Cells[i, j].Moisture = moisture;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Assigns a fuel type to a rectangular patch of cells (inclusive bounds).
+        /// Call before igniting: it resets the patch's fuel load.
+        /// </summary>
+        public static void SetFuelPatch(Simulation simulation, FuelDefinition fuel, int startX, int endX, int startY, int endY)
+        {
+            for (int i = startX; i <= endX; i++)
+            {
+                for (int j = startY; j <= endY; j++)
+                {
+                    simulation.Map.Cells[i, j].Fuel = fuel;
                 }
             }
         }

@@ -1,15 +1,30 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-
-namespace FireSim.Core.Models
+﻿namespace FireSim.Core.Models
 {
-    internal class FuelDefinition
+    /// <summary>
+    /// Describes how one vegetation / terrain type behaves in the fire model and how it is displayed.
+    /// Instances are stored in <see cref="FuelCatalog"/>.
+    /// </summary>
+    public sealed record FuelDefinition
     {
-        public float IgnitionThreshold { get; set; }
-        public float HeatOutputPerTick { get; set; }
-        public float FuelConsumptionPerTick { get; set; }
+        /// <summary>Unique, case-insensitive key (e.g. "grass").</summary>
+        public required string Id { get; init; }
+        public required string DisplayName { get; init; }
+
+        /// <summary>Character used by the vegetation view in the console.</summary>
+        public char Symbol { get; init; } = '?';
+        public DisplayColor Color { get; init; } = new(255, 255, 255);
+
+        /// <summary>Initial fuel per cell. A value of 0 makes the type non-burnable.</summary>
+        public float FuelLoad { get; init; }
+        /// <summary>Fuel consumed per tick while burning.</summary>
+        public float FuelConsumptionPerTick { get; init; }
+        /// <summary>Base heat a burning cell of this type pushes to each neighbour per tick.</summary>
+        public float HeatOutputPerTick { get; init; }
+        /// <summary>Accumulated heat at which a heating cell ignites.</summary>
+        public float IgnitionThreshold { get; init; } = float.PositiveInfinity;
+        /// <summary>Moisture (0-1) at or above which the cell can no longer receive heat or ignite.</summary>
+        public float MoistureOfExtinction { get; init; }
+
+        public bool IsBurnable => FuelLoad > 0;
     }
 }

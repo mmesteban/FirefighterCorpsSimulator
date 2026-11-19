@@ -10,6 +10,9 @@ namespace FireSim.Core.Services
         #region Public Methods
         public void Ignite(Cell cell)
         {
+            if (!cell.Fuel.IsBurnable)
+                return;
+
             cell.FireState = FireState.Burning;
             cell.Heat = 100;
         }
@@ -45,8 +48,9 @@ namespace FireSim.Core.Services
 
                     foreach (var neighbour in map.GetNeighbours(x, y))
                     {
-                        if (!heatUpdates.ContainsKey(neighbour))
-                            heatUpdates[neighbour] = 0;
+                        // Non-burnable fuels (rock, water...) never absorb heat
+                        if (!neighbour.Fuel.IsBurnable)
+                            continue;
 
                         //Calculate WindFactor
                         var windFactor = WindCalculator.GetWindFactor(
@@ -66,35 +70,25 @@ namespace FireSim.Core.Services
                         // Calculate SlopeFactor
                         var slopeFactor  = SlopeCalculator.GetSlopeFactor(cell.Height, neighbour.Height);
                         
-                        // Calculate moisture factor
-                        // TODO: Change the moisture calculation method by modification of the ignition threshold
-                        var moistureFactor =MoistureCalculator.GetMoistureFactor(neighbour.Moisture);
-                        
-                        //Final heat transfer calculation
-                        //TODO: Implement distance heat attenuation fir diagonal cells based on distance.
-                        
+                        // Calculate moisture factor, relative to the target fuel's moisture of extinction
+                        var moistureFactor = MoistureCalculator.GetMoistureFactor(
+                            neighbour.Moisture,
+                            neighbour.Fuel.MoistureOfExtinction);
 
-                        float heatTrasferred;
-                        //if (cell.FireState == FireState.Burning)
-                        //{
-                            //cell.Heat += 10; // Cell heat increase 
-                            // TODO: link to fuel consumed?
-                            //heatTrasferred = cell.Heat * 0.2f; //Cell heat transfer to neighbors
-                            //heatTrasferred = 10;
-                            heatTrasferred = 6;
-
-                        //}
-                        //else // Burned cell
-                        //{
-                        //    cell.Heat -= 6; // Cell heat decrease
-                        //    //heatTrasferred = cell.Heat * 0.05f; //Cell heat transfer to neighbors
-                        //    heatTrasferred = 0f; //Cell heat transfer to neighbors
-                        //}
-
-                        heatUpdates[neighbour] += heatTrasferred
+                        //Final heat transfer calculation: base heat comes from the burning (source) fuel
+                        //TODO: Implement distance heat attenuation for diagonal cells based on distance.
+                        //TODO: Link heat output to the source cell's own heat / remaining fuel.
+                        float heatTransferred = cell.Fuel.HeatOutputPerTick
                                 * windFactor
                                 * slopeFactor
                                 * moistureFactor;
+
+                        // Cells at or above moisture of extinction receive nothing and stay Unburned
+                        if (heatTransferred <= 0f)
+                            continue;
+
+                        heatUpdates.TryGetValue(neighbour, out var accumulated);
+                        heatUpdates[neighbour] = accumulated + heatTransferred;
 
 
                         // TODO: Right now the same cell does not get heat fromt itself burning, and we should change that. We should also consider the heat from the cell itself burning to be higher than the heat from neighbors.
@@ -132,7 +126,7 @@ namespace FireSim.Core.Services
                     if (cell.FireState != FireState.Heating)
                         continue;
 
-                    if (cell.Heat >= 20) //NOTE: Threshold for ignition
+                    if (cell.Heat >= cell.Fuel.IgnitionThreshold)
                     {
                         cell.FireState =
                             FireState.Burning;
@@ -154,7 +148,7 @@ namespace FireSim.Core.Services
                         continue;
 
                     //Consume fuel
-                    cell.RemainingFuel -= 10; //NOTE: Fuel consumption rate
+                    cell.RemainingFuel -= cell.Fuel.FuelConsumptionPerTick;
                     if (cell.RemainingFuel <= 0)
                     {
                         cell.FireState = FireState.Burned;

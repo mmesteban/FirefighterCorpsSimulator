@@ -13,6 +13,7 @@ namespace FireSim.ConsoleUI
         Fire,
         Height,
         Moisture,
+        Vegetation,
         Heatmap
     }
 
@@ -111,7 +112,7 @@ namespace FireSim.ConsoleUI
             if (setupSummary is not null)
                 AppendColoredLine(frame, $"Setup:   {setupSummary}", CyanColor);
             AppendColoredLine(frame, "", CyanColor);
-            AppendColoredLine(frame, "[F] Fire  [H] Height  [M] Moisture  [SPACE] Pause  [→] Step", CyanColor);
+            AppendColoredLine(frame, "[F] Fire  [H] Height  [M] Moisture  [V] Vegetation  [T] Heat  [SPACE] Pause  [→] Step", CyanColor);
             AppendColoredLine(frame, "-------------------------------------------------------------------------", CyanColor);
             AppendColoredLine(frame, "", CyanColor);
 
@@ -136,6 +137,19 @@ namespace FireSim.ConsoleUI
                     {
                         mapData[y, x].Character = GetMoistureChar(cell.Moisture);
                         mapData[y, x].Color = GetHeatmapColor(cell.Heat);
+                    }
+                    else if (overlayMode == OverlayMode.Heatmap)
+                    {
+                        // Digit = heat band (0: <20, 1: <40 ... 9: >=180), colour = smooth heat gradient
+                        mapData[y, x].Character = GetHeatmapChar(cell.Heat);
+                        mapData[y, x].Color = GetHeatmapColor(cell.Heat);
+                    }
+                    else if (overlayMode == OverlayMode.Vegetation)
+                    {
+                        // Symbol and colour come from the fuel catalog entry, not from heat
+                        var fuelColor = cell.Fuel.Color;
+                        mapData[y, x].Character = cell.Fuel.Symbol;
+                        mapData[y, x].Color = new RgbColor(fuelColor.R, fuelColor.G, fuelColor.B);
                     }
                     else //(overlayMode == OverlayMode.Fire)
                     {

@@ -30,6 +30,16 @@ string setupSummary = SimulationSetup.Describe(options);
 //ScenarioFactory.SetMoistureBarrier(simulation, 0.95f, 38, 39, 0, 39);
 #endregion
 
+#region optional fuel overrides (not exposed in the setup yet)
+//Test D: Rock strip across the map (non-burnable firebreak)
+//ScenarioFactory.SetFuelPatch(simulation, FuelCatalog.Rock, 0, 79, 10, 11);
+//Test E: Vertical river
+//ScenarioFactory.SetFuelPatch(simulation, FuelCatalog.Water, 60, 62, 0, 39);
+//Test F: Pine forest block and shrub band
+//ScenarioFactory.SetFuelPatch(simulation, FuelCatalog.PineForest, 45, 58, 22, 36);
+//ScenarioFactory.SetFuelPatch(simulation, FuelCatalog.Shrub, 10, 30, 25, 32);
+#endregion
+
 // Declare the first burning cell
 var (startX, startY) = SimulationSetup.GetStartCell(options.Start, simulation.Map);
 simulation.FireEngine.Ignite(simulation.Map.GetCell(startX, startY));
@@ -59,6 +69,12 @@ while (true)
 
             case ConsoleKey.M:
                 currentOverlay = OverlayMode.Moisture;
+                break;
+            case ConsoleKey.V:
+                currentOverlay = OverlayMode.Vegetation;
+                break;
+            case ConsoleKey.T:
+                currentOverlay = OverlayMode.Heatmap;
                 break;
             case ConsoleKey.Spacebar:
                 if (isPaused)

@@ -8,7 +8,22 @@ namespace FireSim.Core.Models
         public int X { get; set; }
         public int Y { get; set; }
         public float Height { get; set; }
-        public VegetationType Vegetation{get; set;}
+        /// <summary>
+        /// Vegetation / terrain type of the cell. Setting it resets FuelLoad and RemainingFuel,
+        /// so assign it while building the map, before the simulation runs.
+        /// </summary>
+        public FuelDefinition Fuel
+        {
+            get => _fuel;
+            set
+            {
+                ArgumentNullException.ThrowIfNull(value);
+                _fuel = value;
+                FuelLoad = value.FuelLoad;
+                RemainingFuel = value.FuelLoad;
+            }
+        }
+        private FuelDefinition _fuel = FuelCatalog.Default;
         /// <summary>
         /// Moisture is a float from 0 to 1 representing air and terrain moisture
         /// 0 is totally dry
@@ -35,14 +50,13 @@ namespace FireSim.Core.Models
 
 
         #region Constructor
-        public Cell(int x, int y, VegetationType vegetationType = VegetationType.Grass,float moisture = 0.2f,float remainigFuel = 100f)
+        public Cell(int x, int y, FuelDefinition? fuel = null, float moisture = 0.2f)
         {
             X = x;
             Y = y;
 
-            Vegetation = vegetationType;
+            Fuel = fuel ?? FuelCatalog.Default;
             Moisture = moisture;
-            RemainingFuel = remainigFuel;
             FireState = FireState.Unburned;
         }
         #endregion
