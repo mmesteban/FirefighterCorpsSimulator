@@ -34,9 +34,9 @@ There is no linter or formatter configured.
 
 ## Conventions and gotchas
 
-- To choose which scenario runs, comment code in or out in `FireSim.Console/Program.cs`. It is organised in `#region` blocks per feature under test (wind, height, moisture), plus the ignition cell. There is no CLI argument parsing.
+- The scenario is chosen at startup by `FireSim.Console/SimulationSetup.cs`: CLI flags (`--wind-dir`, `--wind-speed`, `--start`, `--terrain`, `--defaults`, `--help`), with interactive prompts for anything missing or invalid. User wind direction is meteorological "from" (0° = from north/top, clockwise) and is converted with `ToEngineDegrees` (`from + 90`). Moisture overrides are still commented-out lines in `Program.cs`.
 - Grid indexing is `Cells[x, y]` (width first). The renderer's internal buffer is `[y, x]`.
-- `GridMap` computes `MinHeight`, `MaxHeight` and `Heightpercentiles` once, in its constructor, before scenario factories assign heights. The height overlay therefore uses stale values unless that is recomputed.
+- `GridMap.MinHeight`, `MaxHeight` and `Heightpercentiles` are cached. Call `GridMap.RecomputeHeightStats()` after assigning heights (the scenario factories do), or the height overlay is stale.
 - `GridMap` lives in namespace `FireSim.Core` even though the file is under `Models/`. Other models use `FireSim.Core.Models`. The console project's namespace is `FireSim.ConsoleUI`.
 - `Moisture` is normalised to 0–1. Wind direction is in degrees, with 0° pointing toward +x. `WindSpeed` is in km/h.
 - Development happens on `main_dev`. PRs target `main`.

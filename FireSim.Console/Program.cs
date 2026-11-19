@@ -11,52 +11,28 @@ using FireSim.ConsoleUI;
 using FireSim.Core.Factories;
 using FireSim.Core.Models;
 
-#region wind testing
-//Test A: No wind
-//var simulation = ScenarioFactory.CreateFlatGrassland(80, 40);
-//Test B: Some wind
-//var simulation = ScenarioFactory.CreateFlatGrassland(80, 40, 20, 90);
-//Test C: Super wind
-//var simulation = ScenarioFactory.CreateFlatGrassland(80, 40, 40, 90);
-#endregion
+// Setup: wind, ignition cell and terrain come from CLI args, or interactive prompts for anything missing.
+// Run with --help for the list of flags.
+var options = SimulationSetup.Resolve(args);
+if (options is null)
+    return;
 
-#region testing for height
-//Test A - Flat, no wind, 
-//var simulation = ScenarioFactory.CreateFlatGrassland(80, 40);//Circle like 
-//Test B - Slope, no wind.
-//var simulation = ScenarioFactory.CreateSlopeScenario(80, 40);
-//Test C - Slope, strong wind, wind direction aligned with slope. ???
-//var simulation = ScenarioFactory.CreateSlopeScenario(80, 40, 40, 0);
-//Test D - Slope, strong wind, wind direction against slope.
-//var simulation = ScenarioFactory.CreateSlopeScenario(80, 40, 40, 180);
-#endregion
+var simulation = SimulationSetup.Build(options);
+string setupSummary = SimulationSetup.Describe(options);
 
-#region testing for moisture
+#region optional moisture overrides (not exposed in the setup yet)
 //Test A: Uniform dry grass
-//var simulation = ScenarioFactory.CreateFlatGrassland(80, 40);
-//ScenarioFactory.SetUniformMoisture(simulation, 0.2f);//Circle like 
+//ScenarioFactory.SetUniformMoisture(simulation, 0.2f);
 //Test B: Uniform wet grass
-//var simulation = ScenarioFactory.CreateFlatGrassland(80, 40);
-//ScenarioFactory.SetUniformMoisture(simulation, 0.6f);//Circle like 
-//Circle like 
-//Test C: Wet barrier
-var simulation = ScenarioFactory.CreateFlatGrassland(80, 40);
-//ScenarioFactory.SetUniformMoisture(simulation, 0.2f);//Circle like 
+//ScenarioFactory.SetUniformMoisture(simulation, 0.6f);
+//Test C: Wet barriers (horizontal and vertical)
 //ScenarioFactory.SetMoistureBarrier(simulation, 0.95f, 0, 79, 18, 19);
 //ScenarioFactory.SetMoistureBarrier(simulation, 0.95f, 38, 39, 0, 39);
-
-
-
 #endregion
 
-
-
-
-//Declare the centre
-//var center = simulation.Map.GetCell(40, 20);
-var center = simulation.Map.GetCell(0, 0);
-//Declare the first burning cell
-simulation.FireEngine.Ignite(center);
+// Declare the first burning cell
+var (startX, startY) = SimulationSetup.GetStartCell(options.Start, simulation.Map);
+simulation.FireEngine.Ignite(simulation.Map.GetCell(startX, startY));
 // Start the rendering with overlay mode fire
 OverlayMode currentOverlay = OverlayMode.Fire;
 bool isPaused = false;
@@ -99,7 +75,7 @@ while (true)
     }
 
     //Render the simulation
-    ConsoleRenderer.Draw(simulation, currentOverlay, isPaused);
+    ConsoleRenderer.Draw(simulation, currentOverlay, isPaused, setupSummary);
     // Only advance automatically if not paused
     if (!isPaused)
     {

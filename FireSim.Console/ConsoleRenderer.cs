@@ -96,7 +96,7 @@ namespace FireSim.ConsoleUI
             }
         }
 
-        public static void Draw(Simulation simulation, OverlayMode overlayMode = OverlayMode.Fire, bool isPaused = false)
+        public static void Draw(Simulation simulation, OverlayMode overlayMode = OverlayMode.Fire, bool isPaused = false, string? setupSummary = null)
         {
             var frame = new StringBuilder();
 
@@ -108,6 +108,8 @@ namespace FireSim.ConsoleUI
             // Header and controls
             AppendColoredLine(frame, "", CyanColor);
             AppendColoredLine(frame, $"Overlay: {overlayMode} | {(isPaused ? "[PAUSED]" : "[PLAYING]")}", CyanColor);
+            if (setupSummary is not null)
+                AppendColoredLine(frame, $"Setup:   {setupSummary}", CyanColor);
             AppendColoredLine(frame, "", CyanColor);
             AppendColoredLine(frame, "[F] Fire  [H] Height  [M] Moisture  [SPACE] Pause  [→] Step", CyanColor);
             AppendColoredLine(frame, "-------------------------------------------------------------------------", CyanColor);
@@ -175,7 +177,7 @@ namespace FireSim.ConsoleUI
             AppendColoredLine(frame, "");
             AppendColoredLine(frame, "Wind stats:");
             AppendColoredLine(frame, $"Wind: {simulation.Weather.WindSpeed} km/h");
-            AppendColoredLine(frame, $"Direction: {simulation.Weather.WindDirectionDegrees}°");
+            AppendColoredLine(frame, $"Direction (engine, blowing toward; 0°=right, 90°=down): {simulation.Weather.WindDirectionDegrees}°");
             AppendColoredLine(frame, $"Max wind factor seen: {simulation.MaxWindFactorSeen}");
             AppendColoredLine(frame, $"Min wind factor seen: {simulation.MinWindFactorSeen}");
 

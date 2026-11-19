@@ -8,10 +8,11 @@ namespace FireSim.Core
         public int Height { get; }
         public Cell[,] Cells { get; }
 
-        //Lazy initialization: first time accessing the property, it will calculate the value and store it for future access.
-        public readonly float MaxHeight;
-        public readonly float MinHeight;
-        public readonly float[] Heightpercentiles;
+        // Height statistics used by the height overlay.
+        // Call RecomputeHeightStats() after changing cell heights, otherwise these are stale.
+        public float MaxHeight { get; private set; }
+        public float MinHeight { get; private set; }
+        public float[] Heightpercentiles { get; private set; } = Array.Empty<float>();
 
         //Lambda definition: will be calculated each time the property is accessed.
         //TODO: Consider caching these values if performance becomes an issue.
@@ -34,27 +35,28 @@ namespace FireSim.Core
                 }
             }
 
-            MaxHeight = Cells.Cast<Cell>().Max(c => c.Height);
-            MinHeight = Cells.Cast<Cell>().Min(c => c.Height);
-            
-            float heightRange = MaxHeight - MinHeight;
-            Heightpercentiles = new float[]
-            {
-                heightRange * 0.1f,
-                heightRange * 0.2f,
-                heightRange * 0.3f,
-                heightRange * 0.4f,
-                heightRange * 0.5f,
-                heightRange * 0.6f,
-                heightRange * 0.7f,
-                heightRange * 0.8f,
-                heightRange * 0.9f
-            };
-
+            RecomputeHeightStats();
         }
         #endregion
 
         #region public methods
+        /// <summary>
+        /// Recalculates MinHeight, MaxHeight and Heightpercentiles from the current cell heights.
+        /// Must be called after terrain heights are assigned.
+        /// </summary>
+        public void RecomputeHeightStats()
+        {
+            MaxHeight = Cells.Cast<Cell>().Max(c => c.Height);
+            MinHeight = Cells.Cast<Cell>().Min(c => c.Height);
+
+            float heightRange = MaxHeight - MinHeight;
+            Heightpercentiles = new float[9];
+            for (int i = 0; i < Heightpercentiles.Length; i++)
+            {
+                Heightpercentiles[i] = heightRange * (i + 1) * 0.1f;
+            }
+        }
+
         public bool IsValidCoordinate(int x, int y)
         {
             return x >= 0 &&

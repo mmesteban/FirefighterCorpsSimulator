@@ -29,6 +29,7 @@ namespace FireSim.Core.Factories
                 cell.Vegetation = VegetationType.Grass;
                 cell.Height = 0;
             }
+            map.RecomputeHeightStats();
 
             var weather = new WeatherState();
             weather.WindSpeed = windSpeed;
@@ -38,7 +39,11 @@ namespace FireSim.Core.Factories
         }
 
         // DEBUGGING and testing how well slope and height is implmented
-        public static Simulation CreateSlopeScenario(int xSize, int ySize, float windSpeed = 0, float windDirectionDegrees = 0)
+        /// <summary>
+        /// Creates a grass map whose height rises uniformly from left (x = 0) to right.
+        /// </summary>
+        /// <param name="risePerCell">Height gained per column.</param>
+        public static Simulation CreateSlopeScenario(int xSize, int ySize, float windSpeed = 0, float windDirectionDegrees = 0, float risePerCell = 10f)
         {
             var map = new GridMap(xSize, ySize);
 
@@ -52,10 +57,11 @@ namespace FireSim.Core.Factories
             {
                 for (int j = 0; j < map.Height; j++)
                 {
-                    map.Cells[i, j].Height = i * 10f;
+                    map.Cells[i, j].Height = i * risePerCell;
                     map.Cells[i, j].Vegetation = VegetationType.Grass;
                 }
             }
+            map.RecomputeHeightStats();
 
             var weather = new WeatherState();
             weather.WindSpeed = windSpeed;

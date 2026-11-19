@@ -4,6 +4,35 @@ Readme under construction.
 
 This project is a wildfire simulator that simulates the spread of wildfires based on various environmental factors such as wind, moisture, and terrain. The simulator is designed to help researchers and emergency responders better understand wildfire behavior and improve their response strategies.
 
+## Running the console
+
+```bash
+dotnet run --project FireSim.Console                       # interactive: prompts for every option
+dotnet run --project FireSim.Console -- --wind-dir 270 --wind-speed 20 --start tl --terrain moderate
+dotnet run --project FireSim.Console -- --defaults         # no prompts; defaults for anything not given
+dotnet run --project FireSim.Console -- --help
+```
+
+| Flag | Values | Default |
+|---|---|---|
+| `--wind-dir` | `0`–`359`, direction the wind comes **from**, clockwise from north (top of the screen). `270` = from the left, so the fire is pushed right. | `0` |
+| `--wind-speed` | km/h, `>= 0`. Above ~37 km/h the upwind factor is already at its clamp. | `0` |
+| `--start` | `center`, `tl`, `tr`, `bl`, `br` | `center` |
+| `--terrain` | `flat`, `gentle` (rise 2/cell), `moderate` (5/cell), `steep` (10/cell). Slopes rise from left to right. | `flat` |
+
+Any option that is missing or invalid is asked for interactively; Enter accepts the default. Internally the "from" angle is converted to the engine convention (`0°` = blowing toward +x, `90°` = toward +y / screen down) by `SimulationSetup.ToEngineDegrees`.
+
+### Requires a real terminal
+
+The console app is meant to be watched in a terminal window, and it only runs in one.
+
+- **The setup phase works anywhere.** The prompts use `Console.ReadLine` and `Console.WriteLine`, which work just as well when input or output is piped or redirected, e.g. `printf '270\n20\n1\n3\n' | FireSim.Console.exe`.
+- **The simulation phase needs an actual console window.** The render loop uses `Console.CursorVisible`, `Console.KeyAvailable` and `Console.ReadKey`. These need a real screen and keyboard. If stdout is redirected (for example piped into `head`), Windows throws `IOException: The handle is invalid` on `CursorVisible`. If stdin is redirected, `KeyAvailable` and `ReadKey` throw `InvalidOperationException`.
+
+In practice: `dotnet run --project FireSim.Console` from a terminal, or F5 in VS Code or Visual Studio with a console attached, works normally. Running it from a script, from CI, or with piped input/output does not.
+
+The fix, when it's needed, is a headless mode. For example, a `--ticks N` flag that skips the live renderer, runs N ticks and prints the final statistics. See *Notes for future development*.
+
 ### List of Implemented Features and Behaviours
 
 ## Fire Engine & Propagation
@@ -89,3 +118,6 @@ These are real gaps in the current model, not just style notes — worth knowing
 - Cells should be able to decrease heat. Gain a "cooling down" state and behaviour compensating the "heating" one. 
 	- This will need a rework of the enigine. If a firefighter cools down an area, the cells should be able to decrease temp and also gain moisture. 
 - Engine rework to make cells include information about their size. Make cell size a parameter of the simulation. 
+
+### Console
+- Headless / non-interactive mode (e.g. `--ticks N`, prints final stats, no live renderer). The console currently crashes when stdin or stdout is redirected (see *Requires a real terminal*). This isn't needed for visual use, but scripted runs, automated tests and the real-map integration will need it.
