@@ -3,6 +3,7 @@ using System.Text;
 using FireSim.Core;
 using FireSim.Core.Factories;
 using FireSim.Core.Models;
+using FireSim.Core.Services;
 
 namespace FireSim.ConsoleUI
 {
@@ -29,7 +30,8 @@ namespace FireSim.ConsoleUI
     /// clockwise from north (top of the screen). Use <see cref="SimulationSetup.ToEngineDegrees"/>
     /// to convert to the engine's convention.
     /// </summary>
-    public record SimulationOptions(int WindFromDegrees, float WindSpeedKmh, StartPosition Start, TerrainPreset Terrain, float CellSizeMeters = GridMap.DefaultCellSizeMeters);
+    public record SimulationOptions(int WindFromDegrees, float WindSpeedKmh, StartPosition Start, TerrainPreset Terrain,
+        float CellSizeMeters = GridMap.DefaultCellSizeMeters, float TemperatureCelsius = 25f, float HumidityPercent = 40f);
 
     /// <summary>
     /// Builds a simulation from command-line arguments, prompting interactively for anything missing or invalid.
@@ -40,6 +42,8 @@ namespace FireSim.ConsoleUI
         private const float DefaultWindSpeed = 0f;
         private const StartPosition DefaultStart = StartPosition.Center;
         private const TerrainPreset DefaultTerrain = TerrainPreset.Flat;
+        private const float DefaultTemperature = 25f;
+        private const float DefaultHumidity = 40f;
 
         private static readonly (string Arg, StartPosition Value, string Label)[] StartOptions =
         {
@@ -76,6 +80,8 @@ namespace FireSim.ConsoleUI
 
             int? windFrom = null;
             float? windSpeed = null;
+            float? temperature = null;
+            float? humidity = null;
             StartPosition? start = null;
             TerrainPreset? terrain = null;
             float cellSize = GridMap.DefaultCellSizeMeters;
@@ -96,7 +102,7 @@ namespace FireSim.ConsoleUI
                     continue;
                 }
 
-                if (flag is not ("--wind-dir" or "--wind-speed" or "--start" or "--terrain" or "--cell-size"))
+                if (flag is not ("--wind-dir" or "--wind-speed" or "--start" or "--terrain" or "--cell-size" or "--temp" or "--humidity"))
                 {
                     Warn($"Ignoring unknown argument '{args[i]}' (see --help)");
                     continue;
@@ -127,6 +133,14 @@ namespace FireSim.ConsoleUI
                         terrain = TryParseTerrain(value);
                         if (terrain is null) Warn($"Ignoring --terrain '{value}' (expected {string.Join("|", TerrainOptions.Select(o => o.Arg))})");
                         break;
+                    case "--temp":
+                        temperature = TryParseTemperature(value);
+                        if (temperature is null) Warn($"Ignoring --temp '{value}' (expected °C between -30 and 60)");
+                        break;
+                    case "--humidity":
+                        humidity = TryParseHumidity(value);
+                        if (humidity is null) Warn($"Ignoring --humidity '{value}' (expected % between 0 and 100)");
+                        break;
                     case "--cell-size":
                         var parsedCellSize = TryParseCellSize(value);
                         if (parsedCellSize is null) Warn($"Ignoring --cell-size '{value}' (expected a number of metres > 0)");
@@ -142,10 +156,12 @@ namespace FireSim.ConsoleUI
                     windSpeed ?? DefaultWindSpeed,
                     start ?? DefaultStart,
                     terrain ?? DefaultTerrain,
-                    cellSize);
+                    cellSize,
+                    temperature ?? DefaultTemperature,
+                    humidity ?? DefaultHumidity);
             }
 
-            bool prompted = windFrom is null || windSpeed is null || start is null || terrain is null;
+            bool prompted = windFrom is null || windSpeed is null || temperature is null || humidity is null || start is null || terrain is null;
             if (prompted)
             {
                 Console.WriteLine();
@@ -159,6 +175,12 @@ namespace FireSim.ConsoleUI
             float resolvedWindSpeed = windSpeed ?? PromptWindSpeed();
             if (windSpeed is not null) Console.WriteLine($"Wind speed: {resolvedWindSpeed.ToString(CultureInfo.InvariantCulture)} km/h (from args)");
 
+            float resolvedTemperature = temperature ?? PromptTemperature();
+            if (temperature is not null) Console.WriteLine($"Temperature: {resolvedTemperature.ToString(CultureInfo.InvariantCulture)} °C (from args)");
+
+            float resolvedHumidity = humidity ?? PromptHumidity();
+            if (humidity is not null) Console.WriteLine($"Humidity: {resolvedHumidity.ToString(CultureInfo.InvariantCulture)} % (from args)");
+
             StartPosition resolvedStart = start ?? PromptStart();
             if (start is not null) Console.WriteLine($"Fire start: {StartLabel(resolvedStart)} (from args)");
 
@@ -167,7 +189,8 @@ namespace FireSim.ConsoleUI
 
             if (cellSize != GridMap.DefaultCellSizeMeters) Console.WriteLine($"Cell size: {cellSize.ToString(CultureInfo.InvariantCulture)} m (from args)");
 
-            var options = new SimulationOptions(resolvedWindFrom, resolvedWindSpeed, resolvedStart, resolvedTerrain, cellSize);
+            var options = new SimulationOptions(resolvedWindFrom, resolvedWindSpeed, resolvedStart, resolvedTerrain, cellSize,
+                resolvedTemperature, resolvedHumidity);
 
             if (prompted)
             {
@@ -195,11 +218,22 @@ namespace FireSim.ConsoleUI
         {
             float engineDegrees = ToEngineDegrees(options.WindFromDegrees);
 
+            Simulation simulation;
             if (options.Terrain == TerrainPreset.Flat)
-                return ScenarioFactory.CreateFlatGrassland(width, height, options.WindSpeedKmh, engineDegrees, options.CellSizeMeters);
+            {
+                simulation = ScenarioFactory.CreateFlatGrassland(width, height, options.WindSpeedKmh, engineDegrees, options.CellSizeMeters);
+            }
+            else
+            {
+                float risePerCell = TerrainOptions.First(o => o.Value == options.Terrain).RisePerCell;
+                simulation = ScenarioFactory.CreateSlopeScenario(width, height, options.WindSpeedKmh, engineDegrees, risePerCell, options.CellSizeMeters);
+            }
 
-            float risePerCell = TerrainOptions.First(o => o.Value == options.Terrain).RisePerCell;
-            return ScenarioFactory.CreateSlopeScenario(width, height, options.WindSpeedKmh, engineDegrees, risePerCell, options.CellSizeMeters);
+            // Weather drives fuel moisture: start every cell at the equilibrium moisture for this weather
+            simulation.Weather.Temperature = options.TemperatureCelsius;
+            simulation.Weather.Humidity = options.HumidityPercent;
+            ScenarioFactory.ApplyEquilibriumMoisture(simulation);
+            return simulation;
         }
 
         public static (int X, int Y) GetStartCell(StartPosition position, GridMap map) => position switch
@@ -216,6 +250,8 @@ namespace FireSim.ConsoleUI
             string speed = options.WindSpeedKmh.ToString(CultureInfo.InvariantCulture);
             return $"Wind from {options.WindFromDegrees}° ({CompassLabel(options.WindFromDegrees)}) @ {speed} km/h" +
                    $" | Start: {StartLabel(options.Start)}" +
+                   $" | {options.TemperatureCelsius.ToString(CultureInfo.InvariantCulture)} °C, {options.HumidityPercent.ToString(CultureInfo.InvariantCulture)} % RH" +
+                   $" (fuel moisture {MoistureCalculator.GetEquilibriumMoistureContentPercent(options.TemperatureCelsius, options.HumidityPercent).ToString("F1", CultureInfo.InvariantCulture)} %)" +
                    $" | Terrain: {TerrainLabel(options.Terrain)}" +
                    $" | Cell: {options.CellSizeMeters.ToString(CultureInfo.InvariantCulture)} m";
         }
@@ -237,6 +273,20 @@ namespace FireSim.ConsoleUI
             Console.WriteLine("Wind speed in km/h  (above ~37 km/h the upwind effect is already at its limit)");
             return Prompt($"  [>= 0, default {DefaultWindSpeed}]: ", DefaultWindSpeed, TryParseWindSpeed,
                 "Must be a number greater than or equal to 0.");
+        }
+
+        private static float PromptTemperature()
+        {
+            Console.WriteLine("Air temperature in °C");
+            return Prompt($"  [-30 to 60, default {DefaultTemperature}]: ", DefaultTemperature, TryParseTemperature,
+                "Must be a number between -30 and 60.");
+        }
+
+        private static float PromptHumidity()
+        {
+            Console.WriteLine("Relative humidity in %  (drives fuel moisture: 15 = very dry, 40 = typical, 90+ = fog, fire barely spreads)");
+            return Prompt($"  [0-100, default {DefaultHumidity}]: ", DefaultHumidity, TryParseHumidity,
+                "Must be a number between 0 and 100.");
         }
 
         private static StartPosition PromptStart()
@@ -320,6 +370,12 @@ namespace FireSim.ConsoleUI
             return null;
         }
 
+        private static float? TryParseTemperature(string s) =>
+            float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) && v >= -30 && v <= 60 ? v : null;
+
+        private static float? TryParseHumidity(string s) =>
+            float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) && v >= 0 && v <= 100 ? v : null;
+
         private static float? TryParseCellSize(string s) =>
             float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) && v > 0 && float.IsFinite(v) ? v : null;
 
@@ -353,6 +409,8 @@ namespace FireSim.ConsoleUI
             Console.WriteLine("Usage: dotnet run --project FireSim.Console -- [options]");
             Console.WriteLine("  --wind-dir <0-359>      Wind FROM direction, clockwise from north (0=N, 90=E)");
             Console.WriteLine("  --wind-speed <km/h>     Wind speed, >= 0");
+            Console.WriteLine("  --temp <°C>             Air temperature, -30 to 60 (default 25)");
+            Console.WriteLine("  --humidity <%>          Relative humidity, 0 to 100 (default 40)");
             Console.WriteLine("  --start <pos>           center | tl | tr | bl | br");
             Console.WriteLine("  --terrain <preset>      flat | gentle | moderate | steep  (rise 0/2/5/10 m per cell)");
             Console.WriteLine($"  --cell-size <metres>    Cell side length, > 0 (default {GridMap.DefaultCellSizeMeters}; not prompted)");

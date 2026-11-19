@@ -25,18 +25,21 @@ namespace FireSim.Core.Models
         }
         private FuelDefinition _fuel = FuelCatalog.Default;
         /// <summary>
-        /// Moisture is a float from 0 to 1 representing air and terrain moisture
-        /// 0 is totally dry
-        /// 1 is saturated.
+        /// Fuel moisture, normalised 0-1 (fuel moisture content / fibre saturation, see MoistureCalculator).
+        /// 0 is totally dry, 1 is saturated. Changes every tick: it drifts toward
+        /// max(weather equilibrium, GroundMoisture) with the fuel's time lag, and fire heat dries it.
         /// </summary>
-        public float Moisture {get; set;} //Float >0 <1
+        public float Moisture {get; set;}
+        /// <summary>
+        /// Static terrain / soil wetness, normalised 0-1 (river banks, marshes, wet valleys).
+        /// Fuel moisture never relaxes below it, so wet ground stays wet whatever the weather.
+        /// 0 = no ground contribution (weather only).
+        /// </summary>
+        public float GroundMoisture { get; set; }
         // TODO -> will need to set up a model for:
-        //  - underground moisture
-        //  - atmospheric moisture exchange
         //  - dew point
-        //  - night recovery
-        //  - fuel curing
-        //  - Moisture modification by nearby fire or meteorology
+        //  - night recovery (needs a weather cycle)
+        //  - fuel curing / live fuel moisture
         public float FuelLoad{get; set;}
         public float RemainingFuel{get; set;}
         public float Heat{get; set;}

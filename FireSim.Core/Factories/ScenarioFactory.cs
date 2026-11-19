@@ -1,5 +1,6 @@
-﻿using FireSim.Core.Models;
+using FireSim.Core.Models;
 using FireSim.Core.Enums;
+using FireSim.Core.Services;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -33,7 +34,9 @@ namespace FireSim.Core.Factories
             weather.WindSpeed = windSpeed;
             weather.WindDirectionDegrees = windDirectionDegrees;
 
-            return new Simulation(map, weather);
+            var simulation = new Simulation(map, weather);
+            ApplyEquilibriumMoisture(simulation);
+            return simulation;
         }
 
         // DEBUGGING and testing how well slope and height is implmented
@@ -66,12 +69,34 @@ namespace FireSim.Core.Factories
             weather.WindSpeed = windSpeed;
             weather.WindDirectionDegrees = windDirectionDegrees;
 
-            return new Simulation(map, weather);
+            var simulation = new Simulation(map, weather);
+            ApplyEquilibriumMoisture(simulation);
+            return simulation;
 
         }
 
 
+        /// <summary>
+        /// Sets every cell's starting fuel moisture to max(weather equilibrium, ground wetness).
+        /// Call after changing the weather or ground moisture before the simulation runs.
+        /// </summary>
+        public static void ApplyEquilibriumMoisture(Simulation simulation)
+        {
+            float equilibrium = MoistureCalculator.GetEquilibriumMoisture(
+                simulation.Weather.Temperature,
+                simulation.Weather.Humidity);
+
+            foreach (var cell in simulation.Map.Cells)
+            {
+                cell.Moisture = MathF.Max(equilibrium, cell.GroundMoisture);
+            }
+        }
+
         // DEBUGGING and testing how well moisture is implmented
+        /// <summary>
+        /// Sets a uniform starting fuel moisture. It is only a starting value:
+        /// fuels then drift toward the weather equilibrium with their time lag.
+        /// </summary>
         public static void SetUniformMoisture(Simulation simulation, float moisture)
         {
             foreach (var cell in simulation.Map.Cells)
@@ -80,12 +105,17 @@ namespace FireSim.Core.Factories
             }
         }
 
+        /// <summary>
+        /// Makes a rectangle of wet ground (inclusive bounds): sets both the static GroundMoisture
+        /// and the current fuel moisture, so the area stays wet whatever the weather.
+        /// </summary>
         public static void SetMoistureBarrier(Simulation simulation, float moisture, int startX, int endX, int startY, int endY)
         {
             for (int i = startX; i <= endX; i++)
             {
                 for (int j = startY; j <= endY; j++)
                 {
+                    simulation.Map.Cells[i, j].GroundMoisture = moisture;
                     simulation.Map.Cells[i, j].Moisture = moisture;
                 }
             }

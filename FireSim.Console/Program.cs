@@ -1,4 +1,4 @@
-﻿// See https://aka.ms/new-console-template for more information
+// See https://aka.ms/new-console-template for more information
 
 //Class to test the fire engine. 
 //Key responsibilities:
@@ -21,11 +21,12 @@ var simulation = SimulationSetup.Build(options);
 string setupSummary = SimulationSetup.Describe(options);
 
 #region optional moisture overrides (not exposed in the setup yet)
+//NOTE: SetUniformMoisture only sets a starting value; the weather then pulls fuels to equilibrium moisture.
 //Test A: Uniform dry grass
 //ScenarioFactory.SetUniformMoisture(simulation, 0.2f);
 //Test B: Uniform wet grass
 //ScenarioFactory.SetUniformMoisture(simulation, 0.6f);
-//Test C: Wet barriers (horizontal and vertical)
+//Test C: Wet ground barriers (horizontal and vertical), permanent: GroundMoisture keeps them wet
 //ScenarioFactory.SetMoistureBarrier(simulation, 0.95f, 0, 79, 18, 19);
 //ScenarioFactory.SetMoistureBarrier(simulation, 0.95f, 38, 39, 0, 39);
 #endregion

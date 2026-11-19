@@ -24,6 +24,11 @@
         public float IgnitionThreshold { get; init; } = float.PositiveInfinity;
         /// <summary>Moisture (0-1) at or above which the cell can no longer receive heat or ignite.</summary>
         public float MoistureOfExtinction { get; init; }
+        /// <summary>
+        /// Dead-fuel time lag in hours: how fast the fuel's moisture follows the weather
+        /// (1 h fine fuels, 10 h, 100 h heavy fuels). 0 = moisture never responds.
+        /// </summary>
+        public float MoistureTimeLagHours { get; init; }
 
         public bool IsBurnable => FuelLoad > 0;
     }

@@ -21,6 +21,7 @@ namespace FireSim.Core.Models
             HeatOutputPerTick = 6,
             IgnitionThreshold = 20,
             MoistureOfExtinction = 0.8f,
+            MoistureTimeLagHours = 1,
         };
 
         public static FuelDefinition Shrub { get; } = new()
@@ -34,6 +35,7 @@ namespace FireSim.Core.Models
             HeatOutputPerTick = 8,
             IgnitionThreshold = 30,
             MoistureOfExtinction = 0.7f,
+            MoistureTimeLagHours = 10,
         };
 
         public static FuelDefinition PineForest { get; } = new()
@@ -47,6 +49,7 @@ namespace FireSim.Core.Models
             HeatOutputPerTick = 10,
             IgnitionThreshold = 40,
             MoistureOfExtinction = 0.6f,
+            MoistureTimeLagHours = 100,
         };
 
         public static FuelDefinition Rock { get; } = new()

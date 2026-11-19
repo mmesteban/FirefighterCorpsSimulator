@@ -12,6 +12,11 @@ namespace FireSim.Core.Services
         /// </summary>
         public float CoolingRatePerTick { get; set; } = 0.1f;
 
+        /// <summary>
+        /// Normalised moisture removed per unit of heat an unburnt cell receives (fire preheating / drying).
+        /// </summary>
+        public float FireDryingPerHeatUnit { get; set; } = 0.002f;
+
         #region Public Methods
         public void Ignite(Cell cell)
         {
@@ -24,7 +29,8 @@ namespace FireSim.Core.Services
 
         public void Step(Simulation simulation)
         {
-            ApplyHeatTransfer(simulation); //Heat gain from burning neighbours plus cooling, applied at once
+            UpdateFuelMoisture(simulation); //Fuel moisture drifts toward the weather equilibrium / ground wetness
+            ApplyHeatTransfer(simulation); //Heat gain from burning neighbours plus cooling and fire drying, applied at once
 
             IgniteCells(simulation); //Set fires if cell heat is larger than threshold
             ConsumeFuel(simulation); //Consume fuel for burning cells and set them to burned if fuel is depleted
@@ -32,6 +38,36 @@ namespace FireSim.Core.Services
         #endregion
 
         #region private methods
+        /// <summary>
+        /// Moves the fuel moisture of every unburnt, burnable cell toward max(EMC, GroundMoisture)
+        /// using the fuel's time lag and the simulated tick duration.
+        /// </summary>
+        private void UpdateFuelMoisture(Simulation simulation)
+        {
+            var map = simulation.Map;
+            float equilibrium = MoistureCalculator.GetEquilibriumMoisture(
+                simulation.Weather.Temperature,
+                simulation.Weather.Humidity);
+
+            for (int x = 0; x < map.Width; x++)
+            {
+                for (int y = 0; y < map.Height; y++)
+                {
+                    var cell = map.GetCell(x, y);
+
+                    if (!cell.Fuel.IsBurnable || cell.FireState is FireState.Burning or FireState.Burned)
+                        continue;
+
+                    float target = MathF.Max(equilibrium, cell.GroundMoisture);
+                    cell.Moisture = MoistureCalculator.RelaxTowards(
+                        cell.Moisture,
+                        target,
+                        simulation.TickDurationSeconds,
+                        cell.Fuel.MoistureTimeLagHours);
+                }
+            }
+        }
+
         private void ApplyHeatTransfer(Simulation simulation)
         {
             var map = simulation.Map;
@@ -136,6 +172,8 @@ namespace FireSim.Core.Services
 
                         default: // Unburned, Heating, Cooling
                             cell.Heat = HeatLossCalculator.ApplyCooling(cell.Heat, CoolingRatePerTick) + received;
+                            // Fire heat dries the fuel it reaches (applied after this tick's transfer was computed)
+                            cell.Moisture = MoistureCalculator.ApplyFireDrying(cell.Moisture, received, FireDryingPerHeatUnit);
 
                             if (received > 0f)
                                 cell.FireState = FireState.Heating;

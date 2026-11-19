@@ -20,6 +20,8 @@ dotnet run --project FireSim.Console -- --help
 | `--start` | `center`, `tl`, `tr`, `bl`, `br` | `center` |
 | `--terrain` | `flat`, `gentle` (rise 2 m/cell), `moderate` (5 m/cell), `steep` (10 m/cell). Slopes rise from left to right. The prompt shows the resulting angle for the chosen cell size (e.g. 3.8° / 9.5° / 18.4° at 30 m). | `flat` |
 | `--cell-size` | Cell side length in metres, `> 0`. Not prompted. | `30` |
+| `--temp` | Air temperature in °C, `-30`–`60`. | `25` |
+| `--humidity` | Relative humidity in %, `0`–`100`. Sets the fuel moisture through the equilibrium moisture content (see *Fuel moisture*). | `40` |
 
 Any option that is missing or invalid is asked for interactively; Enter accepts the default. Internally the "from" angle is converted to the engine convention (`0°` = blowing toward +x, `90°` = toward +y / screen down) by `SimulationSetup.ToEngineDegrees`.
 
@@ -58,21 +60,22 @@ Transitions: `Unburned → Heating → Burning → Burned`, with the loop `Heati
 
 Every `Cell` has a `Fuel` (`FuelDefinition`) taken from the static `FuelCatalog`. The fuel sets how the cell burns and how the console draws it. Assigning `cell.Fuel` resets `FuelLoad` and `RemainingFuel` to the fuel's load, so assign fuels while building the map (for example with `ScenarioFactory.SetFuelPatch`).
 
-| Id | Symbol | Fuel load | Burn / tick | Heat out | Ignition threshold | Moisture of extinction |
-|---|---|---|---|---|---|---|
-| `grass` | `,` | 100 | 10 | 6 | 20 | 0.8 |
-| `shrub` | `%` | 200 | 10 | 8 | 30 | 0.7 |
-| `pine_forest` | `T` | 400 | 10 | 10 | 40 | 0.6 |
-| `rock` | `#` | 0 (non-burnable) | – | – | – | – |
-| `water` | `w` | 0 (non-burnable) | – | – | – | – |
+| Id | Symbol | Fuel load | Burn / tick | Heat out | Ignition threshold | Moisture of extinction | Time lag |
+|---|---|---|---|---|---|---|---|
+| `grass` | `,` | 100 | 10 | 6 | 20 | 0.8 | 1 h |
+| `shrub` | `%` | 200 | 10 | 8 | 30 | 0.7 | 10 h |
+| `pine_forest` | `T` | 400 | 10 | 10 | 40 | 0.6 | 100 h |
+| `rock` | `#` | 0 (non-burnable) | – | – | – | – | – |
+| `water` | `w` | 0 (non-burnable) | – | – | – | – | – |
 
 A fuel with `FuelLoad = 0` is non-burnable: it never receives heat and can't be ignited. You add a new type at runtime with `FuelCatalog.Register(new FuelDefinition { Id = ..., Symbol = ..., Color = ..., ... })`. Ids are case-insensitive and must be unique. Press `[V]` in the console to see the vegetation view, which draws each cell with its fuel's symbol and colour. Press `[T]` for the heat view: each cell shows a digit for its heat band (`0` = below 20, `1` = below 40, …, `9` = 180 or more), coloured with the heat gradient.
 
 ### The per-tick pipeline
 
-`FireEngine.Step(simulation)` runs three phases in order, each phase doing a full grid pass:
+`FireEngine.Step(simulation)` runs four phases in order, each phase doing a full grid pass:
 
-1. **`ApplyHeatTransfer`** — every `Burning` cell pushes heat onto each of its 8 neighbours (Moore neighbourhood, via `GridMap.GetNeighbours`). Heat contributions from all burning neighbours of a given cell are accumulated in a `Dictionary<Cell, float>` first, then applied all at once at the end of the phase — this keeps the update order-independent within a tick (a cell doesn't see updates made earlier in the same pass). Non-burnable neighbours are skipped, and so are neighbours whose contribution is 0 because they are at or above moisture of extinction. Burned-out cells are skipped too. The deltas are then applied in one full-grid pass, together with **cooling**: every non-burning cell first loses `FireEngine.CoolingRatePerTick` (default `0.1`, i.e. 10 %) of its heat (`HeatLossCalculator.ApplyCooling`, snapped to 0 under `0.5`), then adds what it received. A cell that received heat becomes `Heating`. One that received none but still holds heat becomes `Cooling`, and one at 0 heat becomes `Unburned`. `Burning` cells don't cool and keep absorbing heat. `Burned` cells only cool. Because cooling also applies while a cell is being heated, a cell's heat levels off at `received / rate` instead of growing without limit, so partly wet cells can hold the fire.
+0. **`UpdateFuelMoisture`**: every unburnt, burnable cell's fuel moisture moves toward `max(EMC, GroundMoisture)` with its fuel's time lag (see *Fuel moisture*).
+1. **`ApplyHeatTransfer`** — every `Burning` cell pushes heat onto each of its 8 neighbours (Moore neighbourhood, via `GridMap.GetNeighbours`). Heat contributions from all burning neighbours of a given cell are accumulated in a `Dictionary<Cell, float>` first, then applied all at once at the end of the phase — this keeps the update order-independent within a tick (a cell doesn't see updates made earlier in the same pass). Non-burnable neighbours are skipped, and so are neighbours whose contribution is 0 because they are at or above moisture of extinction. Burned-out cells are skipped too. The deltas are then applied in one full-grid pass, together with **cooling**: every non-burning cell first loses `FireEngine.CoolingRatePerTick` (default `0.1`, i.e. 10 %) of its heat (`HeatLossCalculator.ApplyCooling`, snapped to 0 under `0.5`), then adds what it received. A cell that received heat becomes `Heating`. One that received none but still holds heat becomes `Cooling`, and one at 0 heat becomes `Unburned`. `Burning` cells don't cool and keep absorbing heat. `Burned` cells only cool. Because cooling also applies while a cell is being heated, a cell's heat levels off at `received / rate` instead of growing without limit, so partly wet cells can hold the fire. In the same pass, **fire drying** removes `FireEngine.FireDryingPerHeatUnit × received` (default `0.002` per heat unit) from each unburnt cell's moisture, so sustained heat slowly dries out the fuel ahead of the fire.
 2. **`IgniteCells`** — every `Heating` cell whose accumulated `Heat >= Fuel.IgnitionThreshold` is promoted to `Burning`.
 3. **`ConsumeFuel`** — every `Burning` cell loses `RemainingFuel -= Fuel.FuelConsumptionPerTick` per tick; once `RemainingFuel <= 0` the cell becomes `Burned` and stops radiating heat (since only `Burning` cells are sources in step 1).
 
@@ -90,9 +93,29 @@ where the base heat comes from the burning (source) cell's fuel type. It does no
 
 - **Wind (`WindCalculator.GetWindFactor`)** — projects the direction from source to neighbour onto the wind vector (built from `WindDirectionDegrees`). A neighbour directly downwind gets alignment `+1`, crosswind `0`, upwind `-1`. This is scaled by `windSpeed / 50` and added to a baseline of `1`, then clamped to `[0.25, 2.5]` — so fire spreads faster downwind and is suppressed (but never fully blocked) upwind.
 - **Slope (`SlopeCalculator.GetSlopeFactor`)** — fire spreads faster uphill. The terrain angle is `θ = atan(Δh / horizontal distance)`, with distance = `CellSizeMeters` for orthogonal and `CellSizeMeters·√2` for diagonal neighbours. The factor is `exp(0.078·θ°)`, the slope term of the Alexandridis et al. (2008) cellular-automaton model, clamped to `[0.5, 3]`. Uphill boosts spread and downhill dampens it. The `0.5` floor (reached at about 9° downhill) keeps a backing fire creeping downslope instead of stopping, and the `3` cap (about 14° uphill) stops cliffs from blowing up the heat transfer.
-- **Moisture (`MoistureCalculator.GetMoistureFactor`)** — wetter fuel resists heating. Factor is `clamp(1 - neighbourMoisture / Mx, 0, 1)`, where `Mx` is the *target* cell's fuel `MoistureOfExtinction` (`Moisture` is a normalized `0`–`1` value, `0` = totally dry, `1` = saturated). At or above `Mx` the cell receives no heat at all, so a wet barrier (e.g. grass at moisture ≥ 0.8) stops the fire completely.
+- **Moisture (`MoistureCalculator.GetMoistureFactor`)** — wetter fuel resists heating. Factor is `clamp(1 - neighbourMoisture / Mx, 0, 1)`, where `Mx` is the *target* cell's fuel `MoistureOfExtinction` (`Moisture` is a normalized `0`–`1` value, `0` = totally dry, `1` = saturated). At or above `Mx` the cell receives no heat at all, and so isn't dried by the fire either.
 
 All three factors are multiplicative, so they compound (e.g. a downwind, uphill, dry neighbour heats up fastest).
+
+### Fuel moisture
+
+`Cell.Moisture` is the **fuel moisture**, normalised as fuel moisture content (FMC) divided by the fibre saturation point of 35 %. So `0.214` = 7.5 % FMC, and `1` = saturated. It changes every tick:
+
+- **Weather equilibrium.** `MoistureCalculator.GetEquilibriumMoistureContentPercent` computes the dead-fuel equilibrium moisture content (EMC) from `WeatherState.Temperature` (°C) and `Humidity` (% RH). It uses the Simard (1968) equations that the US NFDRS also uses. Some examples:
+
+  | Weather | EMC | Normalised |
+  |---|---|---|
+  | 40 °C, 5 % RH | 1.1 % | 0.03 |
+  | 35 °C, 15 % RH | 3.2 % | 0.09 |
+  | 25 °C, 40 % RH (default) | 7.5 % | 0.21 |
+  | 15 °C, 70 % RH | 13.1 % | 0.37 |
+  | 10 °C, 95 % RH | 23.7 % | 0.68 (grass no longer spreads) |
+
+- **Ground wetness.** `Cell.GroundMoisture` is a fixed soil / terrain wetness (river banks, marshes, wet valleys). The fuel drifts toward `max(EMC, GroundMoisture)`, so wet ground stays wet however dry the air is. `ScenarioFactory.SetMoistureBarrier` sets both values.
+- **Time lag.** The fuel follows that target with `m += (target − m) · (1 − e^(−Δt/τ))`, where `Δt` = `Simulation.TickDurationSeconds` and `τ` = the fuel's `MoistureTimeLagHours`. These are the standard dead-fuel classes: grass 1 h, shrub 10 h, pine 100 h. After 2 h of drying weather, grass that started at `0.6` is down to `0.27`, shrub to `0.53` and pine to `0.59`.
+- **Fire drying.** Received heat dries the fuel (see the pipeline). A wet-ground barrier at `0.6` therefore gives way under sustained fire, but one at `0.7` holds and recovers to its ground value afterwards.
+
+`ScenarioFactory.ApplyEquilibriumMoisture` sets every cell's starting moisture to its target. The scenario factories call it, and so does the console after applying `--temp` / `--humidity`. `SetUniformMoisture` only sets a starting value, which then drifts toward the weather. The console shows the weather, the EMC, and the current min / max fuel moisture.
 
 ### Grid & neighbourhood
 
@@ -105,7 +128,7 @@ These are real gaps in the current model, not just style notes — worth knowing
 - A burning cell's current heat / remaining fuel doesn't influence how much heat it radiates. Only its fuel type does (`HeatOutputPerTick`).
 - A cell doesn't gain extra heat from the fact that it's burning itself; only neighbour contributions are tracked.
 - Cooling is a single global rate. It doesn't depend on weather, fuel or moisture, and nothing (e.g. a firefighter) can actively cool a cell or restore its moisture yet.
-- Moisture never changes during a run. Fire doesn't dry out the cells ahead of it.
+- The weather is constant for the whole run (no day/night cycle, see *Notes for future development*). Only dead-fuel moisture is modelled: there's no live fuel moisture, curing, rain or dew.
 - Cell size is used for geometry (slope angle, diagonal distance) but not for scale. Changing `CellSizeMeters` doesn't change how many ticks the fire needs to cross a cell, so spread in m/min scales with cell size. Calibrating rates of spread, i.e. making heat output and burn rates per second and per metre, is still to do.
 
 ## TODO list:
@@ -132,6 +155,7 @@ These are real gaps in the current model, not just style notes — worth knowing
 ### Engine
 - Cells need to keep gaining heat in a fire
 - If a firefighter cools down an area, the cells should be able to decrease temp and also gain moisture. 
+- Weather cycle: `WeatherState` is constant for the whole run. Add a time-varying weather model: a day/night cycle (temperature peaking mid-afternoon, relative humidity peaking before dawn, so fuels recover moisture overnight), wind changing over the day, and later real forecast or observation time series from a weather API. Fuel moisture already follows the weather through the equilibrium moisture content, so a changing `WeatherState` would feed straight into it.
 - Recalibrate the model for the cell size the user picks. Cell size is already a simulation parameter (`GridMap.CellSizeMeters`), but only the geometry uses it (slope angle, diagonal distance). The fuel constants (`HeatOutputPerTick`, `FuelConsumptionPerTick`, `IgnitionThreshold`), `FireEngine.CoolingRatePerTick` and `Simulation.TickDurationSeconds` are tuned for the 30 m default. Right now the fire crosses one cell in about the same number of ticks whatever the cell size, so the spread speed in m/min just scales with cell size. Once a UI lets the user choose the cell size, those values have to be rescaled from it, for example by deriving the tick duration or the per-tick rates from a target rate of spread in m/min. That way a 10 m grid and a 100 m grid give the same real-world fire behaviour.
 
 ### Console

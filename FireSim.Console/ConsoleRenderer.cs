@@ -1,6 +1,7 @@
 using FireSim.Core.Models;
 using FireSim.Core.Enums;
 using FireSim.Core;
+using FireSim.Core.Services;
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -196,6 +197,12 @@ namespace FireSim.ConsoleUI
             AppendColoredLine(frame, $"Direction (engine, blowing toward; 0°=right, 90°=down): {simulation.Weather.WindDirectionDegrees}°");
             AppendColoredLine(frame, $"Max wind factor seen: {simulation.MaxWindFactorSeen}");
             AppendColoredLine(frame, $"Min wind factor seen: {simulation.MinWindFactorSeen}");
+
+            AppendColoredLine(frame, "");
+            AppendColoredLine(frame, "Weather & moisture:");
+            float emcPercent = MoistureCalculator.GetEquilibriumMoistureContentPercent(simulation.Weather.Temperature, simulation.Weather.Humidity);
+            AppendColoredLine(frame, $"Temperature: {simulation.Weather.Temperature:0.#} °C  |  Humidity: {simulation.Weather.Humidity:0.#} %  |  Equilibrium fuel moisture: {MoistureCalculator.ToNormalized(emcPercent):0.000} ({emcPercent:0.0} %)");
+            AppendColoredLine(frame, $"Fuel moisture min / max: {map.MinMoisture:0.000} / {map.MaxMoisture:0.000}");
 
             // Wipe anything left over below the frame (e.g. after a terminal resize)
             frame.Append(AnsiClearToEnd);
