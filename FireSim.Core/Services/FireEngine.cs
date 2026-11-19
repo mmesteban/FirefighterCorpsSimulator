@@ -71,18 +71,23 @@ namespace FireSim.Core.Services
                         else if (windFactor < simulation.MinWindFactorSeen)
                             simulation.MinWindFactorSeen = windFactor;
 
-                        // Calculate SlopeFactor
-                        var slopeFactor  = SlopeCalculator.GetSlopeFactor(cell.Height, neighbour.Height);
-                        
+                        // Horizontal distance: cell size for orthogonal neighbours, cell size * sqrt(2) for diagonals
+                        var distanceMeters = DistanceCalculator.GetDistanceMeters(
+                            cell.X, cell.Y, neighbour.X, neighbour.Y, map.CellSizeMeters);
+                        var distanceFactor = DistanceCalculator.GetDistanceFactor(distanceMeters, map.CellSizeMeters);
+
+                        // Calculate SlopeFactor from the real terrain angle
+                        var slopeFactor = SlopeCalculator.GetSlopeFactor(cell.Height, neighbour.Height, distanceMeters);
+
                         // Calculate moisture factor, relative to the target fuel's moisture of extinction
                         var moistureFactor = MoistureCalculator.GetMoistureFactor(
                             neighbour.Moisture,
                             neighbour.Fuel.MoistureOfExtinction);
 
                         //Final heat transfer calculation: base heat comes from the burning (source) fuel
-                        //TODO: Implement distance heat attenuation for diagonal cells based on distance.
                         //TODO: Link heat output to the source cell's own heat / remaining fuel.
                         float heatTransferred = cell.Fuel.HeatOutputPerTick
+                                * distanceFactor
                                 * windFactor
                                 * slopeFactor
                                 * moistureFactor;

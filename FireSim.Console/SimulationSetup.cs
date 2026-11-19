@@ -29,7 +29,7 @@ namespace FireSim.ConsoleUI
     /// clockwise from north (top of the screen). Use <see cref="SimulationSetup.ToEngineDegrees"/>
     /// to convert to the engine's convention.
     /// </summary>
-    public record SimulationOptions(int WindFromDegrees, float WindSpeedKmh, StartPosition Start, TerrainPreset Terrain);
+    public record SimulationOptions(int WindFromDegrees, float WindSpeedKmh, StartPosition Start, TerrainPreset Terrain, float CellSizeMeters = GridMap.DefaultCellSizeMeters);
 
     /// <summary>
     /// Builds a simulation from command-line arguments, prompting interactively for anything missing or invalid.
@@ -78,6 +78,7 @@ namespace FireSim.ConsoleUI
             float? windSpeed = null;
             StartPosition? start = null;
             TerrainPreset? terrain = null;
+            float cellSize = GridMap.DefaultCellSizeMeters;
             bool useDefaults = false;
 
             for (int i = 0; i < args.Length; i++)
@@ -95,7 +96,7 @@ namespace FireSim.ConsoleUI
                     continue;
                 }
 
-                if (flag is not ("--wind-dir" or "--wind-speed" or "--start" or "--terrain"))
+                if (flag is not ("--wind-dir" or "--wind-speed" or "--start" or "--terrain" or "--cell-size"))
                 {
                     Warn($"Ignoring unknown argument '{args[i]}' (see --help)");
                     continue;
@@ -126,6 +127,11 @@ namespace FireSim.ConsoleUI
                         terrain = TryParseTerrain(value);
                         if (terrain is null) Warn($"Ignoring --terrain '{value}' (expected {string.Join("|", TerrainOptions.Select(o => o.Arg))})");
                         break;
+                    case "--cell-size":
+                        var parsedCellSize = TryParseCellSize(value);
+                        if (parsedCellSize is null) Warn($"Ignoring --cell-size '{value}' (expected a number of metres > 0)");
+                        else cellSize = parsedCellSize.Value;
+                        break;
                 }
             }
 
@@ -135,7 +141,8 @@ namespace FireSim.ConsoleUI
                     windFrom ?? DefaultWindFrom,
                     windSpeed ?? DefaultWindSpeed,
                     start ?? DefaultStart,
-                    terrain ?? DefaultTerrain);
+                    terrain ?? DefaultTerrain,
+                    cellSize);
             }
 
             bool prompted = windFrom is null || windSpeed is null || start is null || terrain is null;
@@ -155,10 +162,12 @@ namespace FireSim.ConsoleUI
             StartPosition resolvedStart = start ?? PromptStart();
             if (start is not null) Console.WriteLine($"Fire start: {StartLabel(resolvedStart)} (from args)");
 
-            TerrainPreset resolvedTerrain = terrain ?? PromptTerrain();
+            TerrainPreset resolvedTerrain = terrain ?? PromptTerrain(cellSize);
             if (terrain is not null) Console.WriteLine($"Terrain: {TerrainLabel(resolvedTerrain)} (from args)");
 
-            var options = new SimulationOptions(resolvedWindFrom, resolvedWindSpeed, resolvedStart, resolvedTerrain);
+            if (cellSize != GridMap.DefaultCellSizeMeters) Console.WriteLine($"Cell size: {cellSize.ToString(CultureInfo.InvariantCulture)} m (from args)");
+
+            var options = new SimulationOptions(resolvedWindFrom, resolvedWindSpeed, resolvedStart, resolvedTerrain, cellSize);
 
             if (prompted)
             {
@@ -187,10 +196,10 @@ namespace FireSim.ConsoleUI
             float engineDegrees = ToEngineDegrees(options.WindFromDegrees);
 
             if (options.Terrain == TerrainPreset.Flat)
-                return ScenarioFactory.CreateFlatGrassland(width, height, options.WindSpeedKmh, engineDegrees);
+                return ScenarioFactory.CreateFlatGrassland(width, height, options.WindSpeedKmh, engineDegrees, options.CellSizeMeters);
 
             float risePerCell = TerrainOptions.First(o => o.Value == options.Terrain).RisePerCell;
-            return ScenarioFactory.CreateSlopeScenario(width, height, options.WindSpeedKmh, engineDegrees, risePerCell);
+            return ScenarioFactory.CreateSlopeScenario(width, height, options.WindSpeedKmh, engineDegrees, risePerCell, options.CellSizeMeters);
         }
 
         public static (int X, int Y) GetStartCell(StartPosition position, GridMap map) => position switch
@@ -207,7 +216,8 @@ namespace FireSim.ConsoleUI
             string speed = options.WindSpeedKmh.ToString(CultureInfo.InvariantCulture);
             return $"Wind from {options.WindFromDegrees}° ({CompassLabel(options.WindFromDegrees)}) @ {speed} km/h" +
                    $" | Start: {StartLabel(options.Start)}" +
-                   $" | Terrain: {TerrainLabel(options.Terrain)}";
+                   $" | Terrain: {TerrainLabel(options.Terrain)}" +
+                   $" | Cell: {options.CellSizeMeters.ToString(CultureInfo.InvariantCulture)} m";
         }
 
         #endregion
@@ -240,11 +250,13 @@ namespace FireSim.ConsoleUI
             return StartOptions[choice - 1].Value;
         }
 
-        private static TerrainPreset PromptTerrain()
+        private static TerrainPreset PromptTerrain(float cellSizeMeters)
         {
-            Console.WriteLine("Terrain");
-            Console.WriteLine("  1) Flat  2) Gentle slope (rises 2/cell, left->right)");
-            Console.WriteLine("  3) Moderate slope (5/cell)  4) Steep slope (10/cell)");
+            Console.WriteLine($"Terrain (slopes rise left->right; angles for {cellSizeMeters.ToString(CultureInfo.InvariantCulture)} m cells)");
+            Console.WriteLine("  " + string.Join("  ", TerrainOptions.Select((o, i) =>
+                o.RisePerCell == 0f
+                    ? $"{i + 1}) {o.Label}"
+                    : $"{i + 1}) {o.Label} ({o.RisePerCell} m/cell, {SlopeAngleDegrees(o.RisePerCell, cellSizeMeters):F1}°)")));
             int defaultIndex = Array.FindIndex(TerrainOptions, o => o.Value == DefaultTerrain) + 1;
             int choice = Prompt($"  [1-{TerrainOptions.Length}, default {defaultIndex}]: ", defaultIndex,
                 s => TryParseMenu(s, TerrainOptions.Length),
@@ -308,6 +320,9 @@ namespace FireSim.ConsoleUI
             return null;
         }
 
+        private static float? TryParseCellSize(string s) =>
+            float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) && v > 0 && float.IsFinite(v) ? v : null;
+
         private static int? TryParseMenu(string s, int count) =>
             int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) && v >= 1 && v <= count ? v : null;
 
@@ -318,6 +333,9 @@ namespace FireSim.ConsoleUI
         private static string StartLabel(StartPosition p) => StartOptions.First(o => o.Value == p).Label;
 
         private static string TerrainLabel(TerrainPreset t) => TerrainOptions.First(o => o.Value == t).Label;
+
+        private static double SlopeAngleDegrees(float risePerCell, float cellSizeMeters) =>
+            Math.Atan(risePerCell / cellSizeMeters) * 180.0 / Math.PI;
 
         private static string CompassLabel(int degrees) =>
             CompassPoints[(int)Math.Round(degrees / 22.5, MidpointRounding.AwayFromZero) % 16];
@@ -336,7 +354,8 @@ namespace FireSim.ConsoleUI
             Console.WriteLine("  --wind-dir <0-359>      Wind FROM direction, clockwise from north (0=N, 90=E)");
             Console.WriteLine("  --wind-speed <km/h>     Wind speed, >= 0");
             Console.WriteLine("  --start <pos>           center | tl | tr | bl | br");
-            Console.WriteLine("  --terrain <preset>      flat | gentle | moderate | steep");
+            Console.WriteLine("  --terrain <preset>      flat | gentle | moderate | steep  (rise 0/2/5/10 m per cell)");
+            Console.WriteLine($"  --cell-size <metres>    Cell side length, > 0 (default {GridMap.DefaultCellSizeMeters}; not prompted)");
             Console.WriteLine("  --defaults              Don't prompt; use defaults for anything not given");
             Console.WriteLine("  --help                  Show this help");
             Console.WriteLine("Missing options are asked interactively.");

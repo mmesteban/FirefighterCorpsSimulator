@@ -182,7 +182,8 @@ namespace FireSim.ConsoleUI
 
             // Display the statistics of the simulation
             AppendColoredLine(frame, "");
-            AppendColoredLine(frame, $"Tick {simulation.CurrentTick}");
+            var elapsed = simulation.ElapsedTime;
+            AppendColoredLine(frame, $"Tick {simulation.CurrentTick}  |  Elapsed {(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00} ({simulation.TickDurationSeconds:0} s/tick)  |  Cell {map.CellSizeMeters:0.#} m");
 
             AppendLabelledStat(frame, "Burning: ", simulation.GetBurningCells().ToString(), RedColor);
             AppendLabelledStat(frame, "Burned: ", simulation.GetBurnedCells().ToString(), DarkGrayColor);

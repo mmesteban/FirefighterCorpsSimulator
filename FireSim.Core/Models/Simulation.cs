@@ -19,6 +19,13 @@ namespace FireSim.Core.Models
         public FireEngine FireEngine => _fireEngine;
 
         public long CurrentTick { get; private set; }
+
+        /// <summary>
+        /// Simulated time represented by one tick. Nominal for now: the fuel and heat constants
+        /// are not yet calibrated against real rates of spread.
+        /// </summary>
+        public float TickDurationSeconds { get; set; } = 60f;
+        public TimeSpan ElapsedTime => TimeSpan.FromSeconds(CurrentTick * (double)TickDurationSeconds);
         public GridMap Map { get; }
         public WeatherState Weather { get; } 
 

@@ -18,11 +18,9 @@ namespace FireSim.Core.Factories
         /// Creates a flat grassland scenario with a 100x100 grid map, all cells set to grass vegetation and height 0, and default weather conditions.
         /// </summary>
         /// <returns></returns>
-        public static Simulation CreateFlatGrassland(int xSize, int ySize, float windSpeed = 0, float windDirectionDegrees = 0)
+        public static Simulation CreateFlatGrassland(int xSize, int ySize, float windSpeed = 0, float windDirectionDegrees = 0, float cellSizeMeters = GridMap.DefaultCellSizeMeters)
         {
-            // TODO: Implement cell size and resolution settings. 
-            // Cell size will also affect fire spread rate!
-            var map = new GridMap(xSize, ySize);
+            var map = new GridMap(xSize, ySize, cellSizeMeters);
 
             foreach (var cell in map.Cells)
             {
@@ -42,10 +40,11 @@ namespace FireSim.Core.Factories
         /// <summary>
         /// Creates a grass map whose height rises uniformly from left (x = 0) to right.
         /// </summary>
-        /// <param name="risePerCell">Height gained per column.</param>
-        public static Simulation CreateSlopeScenario(int xSize, int ySize, float windSpeed = 0, float windDirectionDegrees = 0, float risePerCell = 10f)
+        /// <param name="risePerCell">Height gained per column, in metres.</param>
+        /// <param name="cellSizeMeters">Side length of a cell in metres.</param>
+        public static Simulation CreateSlopeScenario(int xSize, int ySize, float windSpeed = 0, float windDirectionDegrees = 0, float risePerCell = 10f, float cellSizeMeters = GridMap.DefaultCellSizeMeters)
         {
-            var map = new GridMap(xSize, ySize);
+            var map = new GridMap(xSize, ySize, cellSizeMeters);
 
             foreach (var cell in map.Cells)
             {

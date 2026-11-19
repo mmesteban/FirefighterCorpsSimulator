@@ -18,7 +18,8 @@ dotnet run --project FireSim.Console -- --help
 | `--wind-dir` | `0`–`359`, direction the wind comes **from**, clockwise from north (top of the screen). `270` = from the left, so the fire is pushed right. | `0` |
 | `--wind-speed` | km/h, `>= 0`. Above ~37 km/h the upwind factor is already at its clamp. | `0` |
 | `--start` | `center`, `tl`, `tr`, `bl`, `br` | `center` |
-| `--terrain` | `flat`, `gentle` (rise 2/cell), `moderate` (5/cell), `steep` (10/cell). Slopes rise from left to right. | `flat` |
+| `--terrain` | `flat`, `gentle` (rise 2 m/cell), `moderate` (5 m/cell), `steep` (10 m/cell). Slopes rise from left to right. The prompt shows the resulting angle for the chosen cell size (e.g. 3.8° / 9.5° / 18.4° at 30 m). | `flat` |
+| `--cell-size` | Cell side length in metres, `> 0`. Not prompted. | `30` |
 
 Any option that is missing or invalid is asked for interactively; Enter accepts the default. Internally the "from" angle is converted to the engine convention (`0°` = blowing toward +x, `90°` = toward +y / screen down) by `SimulationSetup.ToEngineDegrees`.
 
@@ -80,20 +81,22 @@ A fuel with `FuelLoad = 0` is non-burnable: it never receives heat and can't be 
 For each `(burning source, neighbour)` pair, the heat added to the neighbour is:
 
 ```
-heat = source.Fuel.HeatOutputPerTick * windFactor * slopeFactor * moistureFactor
+heat = source.Fuel.HeatOutputPerTick * distanceFactor * windFactor * slopeFactor * moistureFactor
 ```
 
-where the base heat comes from the burning (source) cell's fuel type. It does not yet depend on the source's current heat or remaining fuel. The three multipliers model the classic wildfire-spread drivers:
+where the base heat comes from the burning (source) cell's fuel type. It does not yet depend on the source's current heat or remaining fuel. The multipliers model distance and the classic wildfire-spread drivers:
+
+- **Distance (`DistanceCalculator.GetDistanceFactor`)**: inverse-square falloff relative to an orthogonal neighbour, `1 / d²` with `d` in cells. Orthogonal neighbours get `1` and diagonal ones (`d = √2`) get `0.5`. In a no-wind test on flat ground this keeps the fire front round to within about 7 %, where the old equal weights produced a square. (`1 / d` gave a diamond about 10 % off.)
 
 - **Wind (`WindCalculator.GetWindFactor`)** — projects the direction from source to neighbour onto the wind vector (built from `WindDirectionDegrees`). A neighbour directly downwind gets alignment `+1`, crosswind `0`, upwind `-1`. This is scaled by `windSpeed / 50` and added to a baseline of `1`, then clamped to `[0.25, 2.5]` — so fire spreads faster downwind and is suppressed (but never fully blocked) upwind.
-- **Slope (`SlopeCalculator.GetSlopeFactor`)** — fire spreads faster uphill. Factor is `1 + (targetHeight - sourceHeight) * 0.05`, clamped to `[0.4, 1.5]`, so a neighbour higher than the source gets a boost and a lower neighbour gets dampened.
+- **Slope (`SlopeCalculator.GetSlopeFactor`)** — fire spreads faster uphill. The terrain angle is `θ = atan(Δh / horizontal distance)`, with distance = `CellSizeMeters` for orthogonal and `CellSizeMeters·√2` for diagonal neighbours. The factor is `exp(0.078·θ°)`, the slope term of the Alexandridis et al. (2008) cellular-automaton model, clamped to `[0.5, 3]`. Uphill boosts spread and downhill dampens it. The `0.5` floor (reached at about 9° downhill) keeps a backing fire creeping downslope instead of stopping, and the `3` cap (about 14° uphill) stops cliffs from blowing up the heat transfer.
 - **Moisture (`MoistureCalculator.GetMoistureFactor`)** — wetter fuel resists heating. Factor is `clamp(1 - neighbourMoisture / Mx, 0, 1)`, where `Mx` is the *target* cell's fuel `MoistureOfExtinction` (`Moisture` is a normalized `0`–`1` value, `0` = totally dry, `1` = saturated). At or above `Mx` the cell receives no heat at all, so a wet barrier (e.g. grass at moisture ≥ 0.8) stops the fire completely.
 
 All three factors are multiplicative, so they compound (e.g. a downwind, uphill, dry neighbour heats up fastest).
 
 ### Grid & neighbourhood
 
-`GridMap` stores cells in a 2D array and exposes `GetNeighbours(x, y)`, which yields the up-to-8 valid Moore-neighbourhood cells (diagonals included, out-of-bounds skipped). Heat transfer currently treats all 8 neighbours identically — diagonal neighbours are not attenuated for the extra distance (see Known limitations).
+`GridMap` stores cells in a 2D array and exposes `GetNeighbours(x, y)`, which yields the up-to-8 valid Moore-neighbourhood cells (diagonals included, out-of-bounds skipped). Each cell is a square of side `GridMap.CellSizeMeters` (default `30` m, typical for DEM / Landsat rasters, set via the `GridMap` constructor or the factory `cellSizeMeters` parameter). Heights are in metres. One tick represents `Simulation.TickDurationSeconds` (default `60` s), and `Simulation.ElapsedTime` is shown in the console. The tick duration is nominal for now: the fuel and heat constants haven't been calibrated against real rates of spread. At the defaults, grass with no wind advances about one 30 m cell every 3.2 ticks.
 
 ### Known limitations / simplifications (from in-code TODOs)
 
@@ -101,10 +104,9 @@ These are real gaps in the current model, not just style notes — worth knowing
 
 - A burning cell's current heat / remaining fuel doesn't influence how much heat it radiates. Only its fuel type does (`HeatOutputPerTick`).
 - A cell doesn't gain extra heat from the fact that it's burning itself; only neighbour contributions are tracked.
-- Diagonal neighbours (distance ≈1.41) are treated the same as orthogonal neighbours (distance 1) — no distance attenuation yet.
 - Cooling is a single global rate. It doesn't depend on weather, fuel or moisture, and nothing (e.g. a firefighter) can actively cool a cell or restore its moisture yet.
 - Moisture never changes during a run. Fire doesn't dry out the cells ahead of it.
-- Cell size/resolution isn't modeled — one cell is an implicit fixed unit regardless of what area it represents, which affects how "fast" fire spreads relative to real-world scale.
+- Cell size is used for geometry (slope angle, diagonal distance) but not for scale. Changing `CellSizeMeters` doesn't change how many ticks the fire needs to cross a cell, so spread in m/min scales with cell size. Calibrating rates of spread, i.e. making heat output and burn rates per second and per metre, is still to do.
 
 ## TODO list:
 
@@ -130,7 +132,7 @@ These are real gaps in the current model, not just style notes — worth knowing
 ### Engine
 - Cells need to keep gaining heat in a fire
 - If a firefighter cools down an area, the cells should be able to decrease temp and also gain moisture. 
-- Engine rework to make cells include information about their size. Make cell size a parameter of the simulation. 
+- Recalibrate the model for the cell size the user picks. Cell size is already a simulation parameter (`GridMap.CellSizeMeters`), but only the geometry uses it (slope angle, diagonal distance). The fuel constants (`HeatOutputPerTick`, `FuelConsumptionPerTick`, `IgnitionThreshold`), `FireEngine.CoolingRatePerTick` and `Simulation.TickDurationSeconds` are tuned for the 30 m default. Right now the fire crosses one cell in about the same number of ticks whatever the cell size, so the spread speed in m/min just scales with cell size. Once a UI lets the user choose the cell size, those values have to be rescaled from it, for example by deriving the tick duration or the per-tick rates from a target rate of spread in m/min. That way a 10 m grid and a 100 m grid give the same real-world fire behaviour.
 
 ### Console
 - Headless / non-interactive mode (e.g. `--ticks N`, prints final stats, no live renderer). The console currently crashes when stdin or stdout is redirected (see *Requires a real terminal*). This isn't needed for visual use, but scripted runs, automated tests and the real-map integration will need it.

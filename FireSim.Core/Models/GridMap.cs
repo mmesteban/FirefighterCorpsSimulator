@@ -8,6 +8,13 @@ namespace FireSim.Core
         public int Height { get; }
         public Cell[,] Cells { get; }
 
+        /// <summary>
+        /// Side length of one (square) cell in metres. Used for slope angles and distance attenuation.
+        /// Default 30 m, typical of DEM / Landsat-derived land-cover rasters.
+        /// </summary>
+        public float CellSizeMeters { get; }
+        public const float DefaultCellSizeMeters = 30f;
+
         // Height statistics used by the height overlay.
         // Call RecomputeHeightStats() after changing cell heights, otherwise these are stale.
         public float MaxHeight { get; private set; }
@@ -20,10 +27,14 @@ namespace FireSim.Core
         public float MaxMoisture=> Cells.Cast<Cell>().Max(c => c.Moisture);
 
         #region constructor
-        public GridMap(int width, int height)
+        public GridMap(int width, int height, float cellSizeMeters = DefaultCellSizeMeters)
         {
+            if (cellSizeMeters <= 0f || !float.IsFinite(cellSizeMeters))
+                throw new ArgumentOutOfRangeException(nameof(cellSizeMeters), "Cell size must be a positive number of metres.");
+
             Width = width;
             Height = height;
+            CellSizeMeters = cellSizeMeters;
 
             Cells = new Cell[width, height];
 
