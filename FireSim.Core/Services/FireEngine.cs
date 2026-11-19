@@ -7,6 +7,11 @@ namespace FireSim.Core.Services
 
     public class FireEngine
     {
+        /// <summary>
+        /// Fraction of its heat that every non-burning cell loses per tick (Newton-style cooling).
+        /// </summary>
+        public float CoolingRatePerTick { get; set; } = 0.1f;
+
         #region Public Methods
         public void Ignite(Cell cell)
         {
@@ -19,7 +24,7 @@ namespace FireSim.Core.Services
 
         public void Step(Simulation simulation)
         {
-            ApplyHeatTransfer(simulation); //Apply heat reduction and increase to cells
+            ApplyHeatTransfer(simulation); //Heat gain from burning neighbours plus cooling, applied at once
 
             IgniteCells(simulation); //Set fires if cell heat is larger than threshold
             ConsumeFuel(simulation); //Consume fuel for burning cells and set them to burned if fuel is depleted
@@ -42,14 +47,13 @@ namespace FireSim.Core.Services
                         map.GetCell(x, y);
 
 
-                    if (cell.FireState != FireState.Burning
-                         /*|| cell.FireState == FireState.Burned*/)
+                    if (cell.FireState != FireState.Burning)
                         continue;
 
                     foreach (var neighbour in map.GetNeighbours(x, y))
                     {
-                        // Non-burnable fuels (rock, water...) never absorb heat
-                        if (!neighbour.Fuel.IsBurnable)
+                        // Non-burnable fuels (rock, water...) and burned-out cells never absorb heat
+                        if (!neighbour.Fuel.IsBurnable || neighbour.FireState == FireState.Burned)
                             continue;
 
                         //Calculate WindFactor
@@ -97,17 +101,45 @@ namespace FireSim.Core.Services
                 }
             }
 
-            //Apply all heat updates to the cells as calculated before
-            //TODO: If a cell is not heating, it can be cooling.
-            // We therefore need a system for the rest of cells to cool down and show it if they are not heating.
-            foreach (var update in heatUpdates)
-            {
-                update.Key.Heat += update.Value;
+            ApplyHeatUpdates(map, heatUpdates);
+        }
 
-                if (update.Key.FireState == FireState.Unburned)
+        /// <summary>
+        /// Applies the accumulated heat gains and the per-tick cooling to every cell, all at once,
+        /// and moves unburnt cells between Unburned, Heating and Cooling.
+        /// </summary>
+        private void ApplyHeatUpdates(GridMap map, Dictionary<Cell, float> heatUpdates)
+        {
+            for (int x = 0; x < map.Width; x++)
+            {
+                for (int y = 0; y < map.Height; y++)
                 {
-                    update.Key.FireState =
-                        FireState.Heating;
+                    var cell = map.GetCell(x, y);
+                    heatUpdates.TryGetValue(cell, out var received);
+
+                    switch (cell.FireState)
+                    {
+                        case FireState.Burning:
+                            // Fire front: keeps absorbing neighbour heat, no cooling while burning
+                            cell.Heat += received;
+                            break;
+
+                        case FireState.Burned:
+                            // Burned-out cells absorb nothing (excluded above) and their residual heat decays
+                            cell.Heat = HeatLossCalculator.ApplyCooling(cell.Heat, CoolingRatePerTick);
+                            break;
+
+                        default: // Unburned, Heating, Cooling
+                            cell.Heat = HeatLossCalculator.ApplyCooling(cell.Heat, CoolingRatePerTick) + received;
+
+                            if (received > 0f)
+                                cell.FireState = FireState.Heating;
+                            else if (cell.Heat > 0f)
+                                cell.FireState = FireState.Cooling;
+                            else
+                                cell.FireState = FireState.Unburned;
+                            break;
+                    }
                 }
             }
         }

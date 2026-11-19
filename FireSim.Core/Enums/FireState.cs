@@ -8,11 +8,14 @@ namespace FireSim.Core.Enums;
 
 public enum FireState
 {
+    /// <summary>No heat, not affected by fire.</summary>
     Unburned,
+    /// <summary>Received heat this tick but has not reached its ignition threshold.</summary>
     Heating,
+    /// <summary>On fire: radiates heat to neighbours and consumes fuel.</summary>
     Burning,
+    /// <summary>Fuel exhausted. Absorbs no heat; its residual heat decays.</summary>
     Burned,
+    /// <summary>Unburnt cell that still holds heat but received none this tick. Returns to Unburned at 0 heat.</summary>
     Cooling
-    //TODO: Implement cooling state and transition logic.
-    //Probably the best is to save a total heat change for the cells and then assign it, or save a delta heat change for each cell and apply it at the end of the tick. We could also display it. 
 }

@@ -187,6 +187,7 @@ namespace FireSim.ConsoleUI
             AppendLabelledStat(frame, "Burning: ", simulation.GetBurningCells().ToString(), RedColor);
             AppendLabelledStat(frame, "Burned: ", simulation.GetBurnedCells().ToString(), DarkGrayColor);
             AppendLabelledStat(frame, "Heating: ", simulation.GetHeatingCells().ToString(), YellowColor);
+            AppendLabelledStat(frame, "Cooling: ", simulation.GetCoolingCells().ToString(), CyanColor);
 
             AppendColoredLine(frame, "");
             AppendColoredLine(frame, "Wind stats:");
@@ -237,6 +238,7 @@ namespace FireSim.ConsoleUI
                 FireState.Heating => 'H',
                 FireState.Burning => 'F',
                 FireState.Burned => 'x',
+                FireState.Cooling => 'c',
                 _ => '?'
             };
         }

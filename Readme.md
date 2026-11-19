@@ -46,12 +46,12 @@ Each `Cell` carries a `FireState`:
 | State | Meaning |
 |---|---|
 | `Unburned` | Default state, not yet affected by nearby fire. |
-| `Heating` | Receiving heat from a burning neighbour but hasn't reached ignition threshold yet. |
+| `Heating` | Received heat from a burning neighbour this tick but hasn't reached its ignition threshold yet. |
 | `Burning` | On fire; actively radiating heat to neighbours and consuming its own fuel. |
-| `Burned` | Fuel fully consumed; fire has gone out. |
-| `Cooling` | Reserved for future use — not yet driven by the engine (see Known limitations below). |
+| `Burned` | Fuel fully consumed; fire has gone out. Absorbs no more heat, and its residual heat decays. |
+| `Cooling` | Unburnt cell that still holds heat but received none this tick. Goes back to `Heating` if heat arrives again, or to `Unburned` once its heat reaches 0. |
 
-Transitions currently only move forward: `Unburned → Heating → Burning → Burned`. A cell is put into `Burning` directly (skipping `Heating`) only via `FireEngine.Ignite(cell)`, which is how a fire is first seeded (e.g. from a scenario factory) and sets `Heat = 100`. `Ignite` does nothing on a non-burnable cell.
+Transitions: `Unburned → Heating → Burning → Burned`, with the loop `Heating ⇄ Cooling → Unburned` for cells that warm up but never ignite. A cell is put into `Burning` directly (skipping `Heating`) only via `FireEngine.Ignite(cell)`, which is how a fire is first seeded (e.g. from a scenario factory) and sets `Heat = 100`. `Ignite` does nothing on a non-burnable cell.
 
 ### Fuel model
 
@@ -71,7 +71,7 @@ A fuel with `FuelLoad = 0` is non-burnable: it never receives heat and can't be 
 
 `FireEngine.Step(simulation)` runs three phases in order, each phase doing a full grid pass:
 
-1. **`ApplyHeatTransfer`** — every `Burning` cell pushes heat onto each of its 8 neighbours (Moore neighbourhood, via `GridMap.GetNeighbours`). Heat contributions from all burning neighbours of a given cell are accumulated in a `Dictionary<Cell, float>` first, then applied all at once at the end of the phase — this keeps the update order-independent within a tick (a cell doesn't see updates made earlier in the same pass). Non-burnable neighbours are skipped, and so are neighbours whose contribution is 0 because they are at or above moisture of extinction. Any cell that receives heat and is still `Unburned` flips to `Heating`.
+1. **`ApplyHeatTransfer`** — every `Burning` cell pushes heat onto each of its 8 neighbours (Moore neighbourhood, via `GridMap.GetNeighbours`). Heat contributions from all burning neighbours of a given cell are accumulated in a `Dictionary<Cell, float>` first, then applied all at once at the end of the phase — this keeps the update order-independent within a tick (a cell doesn't see updates made earlier in the same pass). Non-burnable neighbours are skipped, and so are neighbours whose contribution is 0 because they are at or above moisture of extinction. Burned-out cells are skipped too. The deltas are then applied in one full-grid pass, together with **cooling**: every non-burning cell first loses `FireEngine.CoolingRatePerTick` (default `0.1`, i.e. 10 %) of its heat (`HeatLossCalculator.ApplyCooling`, snapped to 0 under `0.5`), then adds what it received. A cell that received heat becomes `Heating`. One that received none but still holds heat becomes `Cooling`, and one at 0 heat becomes `Unburned`. `Burning` cells don't cool and keep absorbing heat. `Burned` cells only cool. Because cooling also applies while a cell is being heated, a cell's heat levels off at `received / rate` instead of growing without limit, so partly wet cells can hold the fire.
 2. **`IgniteCells`** — every `Heating` cell whose accumulated `Heat >= Fuel.IgnitionThreshold` is promoted to `Burning`.
 3. **`ConsumeFuel`** — every `Burning` cell loses `RemainingFuel -= Fuel.FuelConsumptionPerTick` per tick; once `RemainingFuel <= 0` the cell becomes `Burned` and stops radiating heat (since only `Burning` cells are sources in step 1).
 
@@ -102,7 +102,8 @@ These are real gaps in the current model, not just style notes — worth knowing
 - A burning cell's current heat / remaining fuel doesn't influence how much heat it radiates. Only its fuel type does (`HeatOutputPerTick`).
 - A cell doesn't gain extra heat from the fact that it's burning itself; only neighbour contributions are tracked.
 - Diagonal neighbours (distance ≈1.41) are treated the same as orthogonal neighbours (distance 1) — no distance attenuation yet.
-- There's no cooling/decay: non-heating cells never lose heat, and the `Cooling` state is defined but unused. A firefighter or burned-out area currently can't reduce a cell's heat or restore moisture.
+- Cooling is a single global rate. It doesn't depend on weather, fuel or moisture, and nothing (e.g. a firefighter) can actively cool a cell or restore its moisture yet.
+- Moisture never changes during a run. Fire doesn't dry out the cells ahead of it.
 - Cell size/resolution isn't modeled — one cell is an implicit fixed unit regardless of what area it represents, which affects how "fast" fire spreads relative to real-world scale.
 
 ## TODO list:
@@ -128,8 +129,7 @@ These are real gaps in the current model, not just style notes — worth knowing
 
 ### Engine
 - Cells need to keep gaining heat in a fire
-- Cells should be able to decrease heat. Gain a "cooling down" state and behaviour compensating the "heating" one. 
-	- This will need a rework of the enigine. If a firefighter cools down an area, the cells should be able to decrease temp and also gain moisture. 
+- If a firefighter cools down an area, the cells should be able to decrease temp and also gain moisture. 
 - Engine rework to make cells include information about their size. Make cell size a parameter of the simulation. 
 
 ### Console

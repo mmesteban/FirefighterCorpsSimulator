@@ -49,9 +49,14 @@ namespace FireSim.Core.Models
             return Map.Cells.Cast<Cell>().Count(c => c.FireState == FireState.Burned);
         }
 
-        public int GetHeatingCells() 
+        public int GetHeatingCells()
         {
             return Map.Cells.Cast<Cell>().Count(c => c.FireState == FireState.Heating);
+        }
+
+        public int GetCoolingCells()
+        {
+            return Map.Cells.Cast<Cell>().Count(c => c.FireState == FireState.Cooling);
         }
 
         #endregion
