@@ -1,0 +1,492 @@
+import maplibregl, { type CanvasSource, type GeoJSONSource, type MapMouseEvent } from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
+import "./style.css";
+
+import { api, ApiError, FireState, type CellRef, type Fuel, type GeoPoint, type Grid, type Stats, type TerrainSource, type Weather } from "./api";
+import { BASEMAP_LAYERS, basemapStyle, type Basemap } from "./basemap";
+import { FireFrame } from "./frame";
+import { cellAt, checkGridRequest, gridQuad, previewQuad, type Quad } from "./geo";
+import { GridRenderer, type BaseLayer } from "./render";
+
+// ---------- DOM helpers ----------
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const num = (id: string) => Number($<HTMLInputElement>(id).value);
+
+const els = {
+  modeHint: $("mode-hint"),
+  lat: $<HTMLInputElement>("lat"),
+  lon: $<HTMLInputElement>("lon"),
+  areaInfo: $("area-info"),
+  generate: $<HTMLButtonElement>("generate"),
+  gridStatus: $("grid-status"),
+  windArrow: $("wind-arrow"),
+  ignitionInfo: $("ignition-info"),
+  start: $<HTMLButtonElement>("start"),
+  play: $<HTMLButtonElement>("play"),
+  step: $<HTMLButtonElement>("step"),
+  reset: $<HTMLButtonElement>("reset"),
+  stats: $("stats"),
+  layer: $<HTMLSelectElement>("layer"),
+  basemap: $<HTMLSelectElement>("basemap"),
+  hillshade: $<HTMLInputElement>("hillshade"),
+  opacity: $<HTMLInputElement>("opacity"),
+  legend: $("legend"),
+  hoverInfo: $("hover-info"),
+  attribution: $("attribution"),
+};
+
+function setStatus(el: HTMLElement, text: string, kind: "" | "ok" | "error" = "") {
+  el.textContent = text;
+  el.className = el.className.replace(/\b(ok|error)\b/g, "").trim() + (kind ? ` ${kind}` : "");
+}
+
+const errorText = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : String(e));
+
+function formatDuration(seconds: number): string {
+  const m = Math.round(seconds / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+}
+
+// ---------- State ----------
+
+type ClickMode = "area" | "ignite";
+
+const state = {
+  fuels: [] as Fuel[],
+  center: { latitude: 40.75, longitude: -4.03 } as GeoPoint,
+  grid: null as Grid | null,
+  renderer: null as GridRenderer | null,
+  sim: null as { id: string; frame: FireFrame } | null,
+  pending: new Set<number>(),
+  playing: false,
+  busy: false,
+  clickMode: "area" as ClickMode,
+  generateAbort: null as AbortController | null,
+};
+
+// ---------- Map ----------
+
+const map = new maplibregl.Map({
+  container: "map",
+  style: basemapStyle(),
+  center: [state.center.longitude, state.center.latitude],
+  zoom: 11,
+  attributionControl: { compact: false },
+});
+map.addControl(new maplibregl.NavigationControl(), "top-right");
+map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
+map.doubleClickZoom.disable();
+
+const centerMarker = new maplibregl.Marker({ color: "#ff7a1a" });
+
+const emptyPolygon = (quad?: Quad): GeoJSON.Feature => ({
+  type: "Feature",
+  properties: {},
+  geometry: { type: "Polygon", coordinates: quad ? [[...quad, quad[0]]] : [] },
+});
+
+map.on("load", () => {
+  map.addSource("preview", { type: "geojson", data: emptyPolygon() });
+  map.addLayer({ id: "preview-fill", type: "fill", source: "preview", paint: { "fill-color": "#ff7a1a", "fill-opacity": 0.08 } });
+  map.addLayer({ id: "preview-line", type: "line", source: "preview", paint: { "line-color": "#ff7a1a", "line-width": 2, "line-dasharray": [2, 1] } });
+  updatePreview();
+});
+
+function showGridOnMap(renderer: GridRenderer, quad: Quad) {
+  if (map.getLayer("grid")) map.removeLayer("grid");
+  if (map.getSource("grid")) map.removeSource("grid");
+  map.addSource("grid", { type: "canvas", canvas: renderer.canvas, coordinates: quad, animate: false });
+  map.addLayer(
+    {
+      id: "grid",
+      type: "raster",
+      source: "grid",
+      paint: { "raster-opacity": Number(els.opacity.value), "raster-resampling": "nearest", "raster-fade-duration": 0 },
+    },
+    "preview-fill",
+  );
+}
+
+function redraw() {
+  if (!state.renderer) return;
+  state.renderer.draw(state.sim?.frame ?? null, els.layer.value as BaseLayer, els.hillshade.checked, state.pending);
+  const source = map.getSource("grid") as CanvasSource | undefined;
+  if (source) {
+    // play() + pause() re-uploads the canvas once without animating every frame.
+    source.play();
+    source.pause();
+  }
+}
+
+// ---------- Area selection ----------
+
+function readArea() {
+  return {
+    latitude: num("lat"),
+    longitude: num("lon"),
+    width: num("width"),
+    height: num("height"),
+    cellSizeMeters: num("cell"),
+    source: $<HTMLSelectElement>("source").value as TerrainSource,
+  };
+}
+
+function updatePreview() {
+  const a = readArea();
+  const error = checkGridRequest(a.width, a.height, a.cellSizeMeters);
+  const valid = !error && Number.isFinite(a.latitude) && Number.isFinite(a.longitude) && Math.abs(a.latitude) <= 85;
+  els.generate.disabled = !valid;
+
+  if (error) {
+    setStatus(els.areaInfo, error, "error");
+  } else {
+    const km = (n: number) => ((n * a.cellSizeMeters) / 1000).toFixed(n * a.cellSizeMeters < 10_000 ? 2 : 1);
+    const notes: string[] = [];
+    if (a.cellSizeMeters < 30) notes.push("finer than the 30 m elevation data (interpolated)");
+    if (a.cellSizeMeters < 10) notes.push("finer than the 10 m vegetation data (blocky)");
+    els.areaInfo.innerHTML =
+      `${km(a.width)} × ${km(a.height)} km · ${(a.width * a.height).toLocaleString()} cells` +
+      (notes.length ? `<br><span class="warn">Cells ${notes.join("; ")}.</span>` : "");
+    els.areaInfo.classList.remove("error");
+  }
+
+  if (!valid || !map.isStyleLoaded()) return;
+  state.center = { latitude: a.latitude, longitude: a.longitude };
+  centerMarker.setLngLat([a.longitude, a.latitude]).addTo(map);
+  const quad = previewQuad(state.center, a.width, a.height, a.cellSizeMeters);
+  (map.getSource("preview") as GeoJSONSource | undefined)?.setData(emptyPolygon(quad));
+}
+
+function setCenter(p: GeoPoint) {
+  els.lat.value = p.latitude.toFixed(5);
+  els.lon.value = p.longitude.toFixed(5);
+  updatePreview();
+}
+
+async function generateGrid() {
+  const params = readArea();
+  state.generateAbort?.abort();
+  const abort = new AbortController();
+  state.generateAbort = abort;
+
+  stopPlaying();
+  els.generate.disabled = true;
+  setStatus(els.gridStatus, params.source === "Copernicus" ? "Downloading terrain data…" : "Generating…");
+  const started = performance.now();
+
+  try {
+    if (state.fuels.length === 0) state.fuels = await api.fuels(); // API may have been down at page load
+    const grid = await api.createGrid(params, abort.signal);
+    await discardSimulation();
+    state.grid = grid;
+    state.pending.clear();
+    state.renderer = new GridRenderer(grid, state.fuels);
+    showGridOnMap(state.renderer, gridQuad(grid));
+    redraw();
+
+    const secs = ((performance.now() - started) / 1000).toFixed(1);
+    const heights = `${Math.round(grid.minHeight)}–${Math.round(grid.maxHeight)} m`;
+    setStatus(els.gridStatus, `Grid ready in ${secs} s · ${grid.width}×${grid.height} · heights ${heights}`, "ok");
+    renderLegend(grid);
+    els.attribution.innerHTML = grid.attribution.map((a) => `<p>${escapeHtml(a)}</p>`).join("");
+    (map.getSource("preview") as GeoJSONSource).setData(emptyPolygon());
+    map.fitBounds(
+      [
+        [Math.min(grid.bounds.northWest.longitude, grid.bounds.southWest.longitude), grid.bounds.southWest.latitude],
+        [Math.max(grid.bounds.northEast.longitude, grid.bounds.southEast.longitude), grid.bounds.northEast.latitude],
+      ],
+      { padding: 40, duration: 600 },
+    );
+    setClickMode("ignite");
+    updateFireControls();
+  } catch (e) {
+    if (abort.signal.aborted) return;
+    setStatus(els.gridStatus, errorText(e), "error");
+  } finally {
+    if (state.generateAbort === abort) state.generateAbort = null;
+    els.generate.disabled = false;
+  }
+}
+
+function renderLegend(grid: Grid) {
+  const byId = new Map(state.fuels.map((f) => [f.id.toLowerCase(), f]));
+  const counts = new Map<number, number>();
+  for (const f of grid.fuel) counts.set(f, (counts.get(f) ?? 0) + 1);
+  const total = grid.fuel.length;
+
+  const fuelItems = grid.fuelLegend.map((id, i) => {
+    const fuel = byId.get(id.toLowerCase());
+    const pct = (((counts.get(i) ?? 0) / total) * 100).toFixed(0);
+    return `<li><span class="swatch" style="background:${fuel?.color ?? "#f0f"}"></span>${escapeHtml(fuel?.displayName ?? id)} ${pct}%</li>`;
+  });
+  const fireItems = [
+    ["#ff9a20", "Burning"],
+    ["#ffaa28", "Heating"],
+    ["#28241f", "Burned"],
+    ["#ffffff", "Ignition point"],
+  ].map(([c, label]) => `<li><span class="swatch" style="background:${c}"></span>${label}</li>`);
+  els.legend.innerHTML = [...fuelItems, ...fireItems].join("");
+}
+
+const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+
+// ---------- Fire ----------
+
+function readWeather(): Weather {
+  return {
+    windFromDegrees: num("wind-dir"),
+    windSpeedKmh: num("wind-speed"),
+    temperatureCelsius: num("temp"),
+    humidityPercent: num("humidity"),
+  };
+}
+
+function updateWindArrow() {
+  // The glyph points east (compass 90°). It shows where the wind blows TO: from + 180.
+  els.windArrow.style.transform = `rotate(${num("wind-dir") + 180 - 90}deg)`;
+}
+
+function setClickMode(mode: ClickMode) {
+  state.clickMode = mode;
+  document.querySelectorAll<HTMLInputElement>('input[name="click-mode"]').forEach((r) => (r.checked = r.value === mode));
+  els.modeHint.textContent =
+    mode === "area"
+      ? "Click the map to choose the centre of the area."
+      : state.sim
+        ? "Click inside the grid to start new fires."
+        : "Click inside the grid to add or remove ignition points.";
+}
+
+function updateFireControls() {
+  const hasSim = state.sim !== null;
+  els.start.disabled = !state.grid || hasSim || state.pending.size === 0 || state.busy;
+  els.play.disabled = !hasSim;
+  els.step.disabled = !hasSim || state.playing || state.busy;
+  els.reset.disabled = !hasSim;
+  els.play.textContent = state.playing ? "⏸ Pause" : "▶ Play";
+  if (!hasSim)
+    els.ignitionInfo.textContent = state.grid
+      ? state.pending.size
+        ? `${state.pending.size} ignition point${state.pending.size > 1 ? "s" : ""}. Press Start.`
+        : "Switch to “Place fire” and click inside the grid."
+      : "Generate a grid first.";
+}
+
+function renderStats(stats: Stats | null, tick: number, elapsedSeconds: number) {
+  if (!stats) {
+    els.stats.innerHTML = "";
+    return;
+  }
+  const rows: [string, string][] = [
+    ["Tick", `${tick} (${formatDuration(elapsedSeconds)})`],
+    ["Burning", stats.burning.toLocaleString()],
+    ["Heating", stats.heating.toLocaleString()],
+    ["Burned", `${stats.burned.toLocaleString()} cells · ${stats.burnedAreaHectares.toFixed(1)} ha`],
+  ];
+  els.stats.innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+}
+
+async function startSimulation() {
+  if (!state.grid || state.pending.size === 0) return;
+  state.busy = true;
+  updateFireControls();
+  try {
+    const w = state.grid.width;
+    const ignitions: CellRef[] = [...state.pending].map((i) => ({ x: i % w, y: Math.floor(i / w) }));
+    const snapshot = await api.createSimulation(state.grid.id, readWeather(), ignitions);
+    state.sim = { id: snapshot.id, frame: FireFrame.fromSnapshot(snapshot.frame, snapshot.tick) };
+    state.pending.clear();
+    renderStats(snapshot.stats, snapshot.tick, snapshot.elapsedSeconds);
+    els.ignitionInfo.textContent = "Fire started. Play or Step to advance; click the grid to add fires.";
+    setClickMode("ignite");
+    redraw();
+  } catch (e) {
+    setStatus(els.ignitionInfo, errorText(e), "error");
+  } finally {
+    state.busy = false;
+    updateFireControls();
+  }
+}
+
+async function resync() {
+  if (!state.sim) return;
+  const snapshot = await api.getSimulation(state.sim.id);
+  state.sim.frame = FireFrame.fromSnapshot(snapshot.frame, snapshot.tick);
+  renderStats(snapshot.stats, snapshot.tick, snapshot.elapsedSeconds);
+}
+
+/** Advances the simulation once. Returns false when the fire has gone out. */
+async function advance(): Promise<boolean> {
+  if (!state.sim) return false;
+  const ticks = Math.min(100, Math.max(1, Math.round(num("ticks")) || 1));
+  const delta = await api.step(state.sim.id, ticks);
+  if (!state.sim.frame.apply(delta)) await resync();
+  else renderStats(delta.stats, delta.tick, delta.elapsedSeconds);
+  redraw();
+  if (!delta.fireActive && delta.stats.burning === 0) {
+    els.ignitionInfo.textContent = `The fire is out after ${formatDuration(delta.elapsedSeconds)}.`;
+    return false;
+  }
+  return true;
+}
+
+async function playLoop() {
+  while (state.playing && state.sim) {
+    const started = performance.now();
+    try {
+      if (!(await advance())) break;
+    } catch (e) {
+      setStatus(els.ignitionInfo, errorText(e), "error");
+      if (e instanceof ApiError && e.status === 404) state.sim = null; // expired on the server
+      break;
+    }
+    const wait = Math.max(0, num("delay") - (performance.now() - started));
+    await new Promise((r) => setTimeout(r, wait));
+  }
+  stopPlaying();
+}
+
+function stopPlaying() {
+  state.playing = false;
+  updateFireControls();
+}
+
+async function stepOnce() {
+  state.busy = true;
+  updateFireControls();
+  try {
+    await advance();
+  } catch (e) {
+    setStatus(els.ignitionInfo, errorText(e), "error");
+  } finally {
+    state.busy = false;
+    updateFireControls();
+  }
+}
+
+async function discardSimulation() {
+  stopPlaying();
+  if (state.sim) {
+    const id = state.sim.id;
+    state.sim = null;
+    api.deleteSimulation(id).catch(() => {}); // best effort: the server also expires idle sessions
+  }
+  renderStats(null, 0, 0);
+}
+
+async function resetSimulation() {
+  await discardSimulation();
+  setClickMode("ignite");
+  updateFireControls();
+  redraw();
+}
+
+async function onIgniteClick(cell: CellRef) {
+  const grid = state.grid!;
+  const index = cell.y * grid.width + cell.x;
+
+  if (!state.sim) {
+    if (state.pending.has(index)) state.pending.delete(index);
+    else {
+      const fuel = state.fuels.find((f) => f.id.toLowerCase() === grid.fuelLegend[grid.fuel[index]].toLowerCase());
+      if (fuel && !fuel.burnable) {
+        els.ignitionInfo.textContent = `${fuel.displayName} does not burn. Pick another cell.`;
+        return;
+      }
+      state.pending.add(index);
+    }
+    updateFireControls();
+    redraw();
+    return;
+  }
+
+  try {
+    const delta = await api.ignite(state.sim.id, [cell]);
+    if (!state.sim.frame.apply(delta)) await resync();
+    else renderStats(delta.stats, delta.tick, delta.elapsedSeconds);
+    if (delta.ignored?.length) els.ignitionInfo.textContent = "That cell cannot burn (non-burnable or already burned).";
+    redraw();
+  } catch (e) {
+    setStatus(els.ignitionInfo, errorText(e), "error");
+  }
+}
+
+// ---------- Hover ----------
+
+const STATE_NAMES = Object.fromEntries(Object.entries(FireState).map(([k, v]) => [v, k])) as Record<number, string>;
+
+function onHover(e: MapMouseEvent) {
+  const grid = state.grid;
+  const cell = grid ? cellAt(grid, { latitude: e.lngLat.lat, longitude: e.lngLat.lng }) : null;
+  if (!grid || !cell) {
+    els.hoverInfo.textContent = "";
+    return;
+  }
+  const i = cell.y * grid.width + cell.x;
+  const fuelId = grid.fuelLegend[grid.fuel[i]];
+  const fuelName = state.fuels.find((f) => f.id.toLowerCase() === fuelId.toLowerCase())?.displayName ?? fuelId;
+  let text = `Cell ${cell.x}, ${cell.y} · ${fuelName} · ${grid.heights[i].toFixed(0)} m`;
+  if (state.sim) {
+    const s = state.sim.frame.states[i];
+    text += ` · ${STATE_NAMES[s]}`;
+    if (state.sim.frame.heat[i] > 0) text += ` (heat ${state.sim.frame.heat[i].toFixed(1)})`;
+  }
+  els.hoverInfo.textContent = text;
+}
+
+// ---------- Wiring ----------
+
+map.on("click", (e) => {
+  if (state.clickMode === "area") {
+    setCenter({ latitude: e.lngLat.lat, longitude: e.lngLat.lng });
+    return;
+  }
+  if (!state.grid) {
+    els.ignitionInfo.textContent = "Generate a grid first.";
+    return;
+  }
+  const cell = cellAt(state.grid, { latitude: e.lngLat.lat, longitude: e.lngLat.lng });
+  if (cell) void onIgniteClick(cell);
+});
+map.on("mousemove", onHover);
+
+for (const id of ["lat", "lon", "width", "height", "cell"]) $(id).addEventListener("input", updatePreview);
+$("source").addEventListener("change", updatePreview);
+document.querySelectorAll<HTMLInputElement>('input[name="click-mode"]').forEach((r) =>
+  r.addEventListener("change", () => setClickMode(r.value as ClickMode)),
+);
+$("wind-dir").addEventListener("input", updateWindArrow);
+
+els.generate.addEventListener("click", () => void generateGrid());
+els.start.addEventListener("click", () => void startSimulation());
+els.step.addEventListener("click", () => void stepOnce());
+els.reset.addEventListener("click", () => void resetSimulation());
+els.play.addEventListener("click", () => {
+  if (state.playing) return stopPlaying();
+  state.playing = true;
+  updateFireControls();
+  void playLoop();
+});
+
+els.layer.addEventListener("change", redraw);
+els.hillshade.addEventListener("change", redraw);
+els.opacity.addEventListener("input", () => {
+  if (map.getLayer("grid")) map.setPaintProperty("grid", "raster-opacity", Number(els.opacity.value));
+});
+els.basemap.addEventListener("change", () => {
+  for (const id of BASEMAP_LAYERS)
+    map.setLayoutProperty(id, "visibility", id === (els.basemap.value as Basemap) ? "visible" : "none");
+});
+
+// ---------- Startup ----------
+
+setCenter(state.center);
+updateWindArrow();
+setClickMode("area");
+updateFireControls();
+
+api
+  .fuels()
+  .then((fuels) => (state.fuels = fuels))
+  .catch((e) => setStatus(els.gridStatus, `API not reachable (${errorText(e)}). Is FireSim.Api running?`, "error"));

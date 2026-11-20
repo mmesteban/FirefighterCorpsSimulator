@@ -164,6 +164,26 @@ ASP.NET Core minimal API that serves terrain grids and runs simulations for the 
 - **Errors**: `400` validation problem details, `404` unknown or expired id, `502` when terrain data can't be downloaded.
 - **Payloads**: responses are Brotli/gzip compressed. A 200×150 grid is about 300 KB of JSON and about 100 KB over the wire.
 
+## Web frontend (web/)
+
+Vite + TypeScript + MapLibre GL single-page app. Run it next to the API:
+
+```bash
+dotnet run --project FireSim.Api        # terminal 1: http://localhost:5020
+cd web && npm install && npm run dev    # terminal 2: open http://localhost:5173
+```
+
+The Vite dev server proxies `/api` to the API. Set `FIRESIM_API` to point the proxy somewhere else.
+
+1. **Area**: click the map to set the centre, then choose the width, height and cell size. A dashed rectangle previews the area, and a note warns when cells are finer than the data. *Generate grid* downloads the terrain (or uses *Synthetic* offline).
+2. **Weather**: wind direction is the direction the wind comes *from*. The arrow shows where it blows to.
+3. **Fire**: with *Place fire* selected, click cells to add or remove ignition points, then *Start*. *Play* / *Pause* / *Step* advance the run, with *Ticks per update* and *Delay* controlling the speed. Clicking during a run lights new fires. *Reset* keeps the grid and discards the simulation.
+4. **View**: vegetation, elevation or heat layer, hillshade, overlay opacity, and a topographic or OpenStreetMap basemap. Hovering shows the cell, fuel, height and fire state.
+
+The grid is drawn on a canvas with one pixel per cell, pinned to the grid's four corner coordinates through a MapLibre canvas source. Updates apply the API's deltas to a client-side frame (`FireFrame`) and resync from a full snapshot if one is missed. The basemaps are community tile servers (OpenTopoMap, OpenStreetMap) with fair-use policies; a public deployment needs its own tile provider.
+
+`npm test` runs the Vitest unit tests (geometry and frame logic), and `npm run build` type-checks and bundles into `web/dist`.
+
 ### Known limitations / simplifications (from in-code TODOs)
 
 These are real gaps in the current model, not just style notes — worth knowing before trusting simulation output:
@@ -193,7 +213,7 @@ These are real gaps in the current model, not just style notes — worth knowing
 - [x] Step 1: `ScenarioFactory.CreateFromGrid`, which builds a simulation from external height/fuel arrays
 - [x] Step 2: `FireSim.Terrain`, which builds a terrain grid from Copernicus DEM and ESA WorldCover
 - [x] Step 3: `FireSim.Api` (ASP.NET Core): grid generation, simulation sessions, delta updates
-- [ ] Step 4: `web/` frontend: map selection, grid overlay, fire animation
+- [x] Step 4: `web/` frontend: map selection, grid overlay, fire animation
 - [x] Move wind conversion into Core (`WindCalculator.FromMeteorologicalDegrees`)
 - [ ] *Later*: push updates over SignalR instead of client-driven `step` calls, if polling becomes limiting
 - [ ] *Later*: engine calibration for the cell size (see *Notes for future development*)
