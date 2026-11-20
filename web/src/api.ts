@@ -75,6 +75,8 @@ export interface Stats {
 export interface Frame {
   states: number[];
   heat: number[];
+  /** Fuel moisture, normalised 0–1 (FMC / 35 %). */
+  moisture: number[];
 }
 
 export interface SimulationSnapshot {
@@ -101,6 +103,7 @@ export interface FrameDelta {
   indices: number[];
   states: number[];
   heat: number[];
+  moisture: number[];
   ignored?: CellRef[] | null;
 }
 

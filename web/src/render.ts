@@ -1,7 +1,11 @@
 import { FireState, type Fuel, type Grid } from "./api";
 import type { FireFrame } from "./frame";
 
-export type BaseLayer = "fuel" | "height" | "heat";
+/**
+ * View modes, matching the console app's OverlayMode: Fire (vegetation + fire states), Vegetation
+ * (fuel only), Elevation, Moisture and Heat. Fire states are drawn on the Fire layer only.
+ */
+export type BaseLayer = "fire" | "vegetation" | "height" | "moisture" | "heat";
 
 type Rgb = [number, number, number];
 
@@ -26,6 +30,13 @@ function mix(a: Rgb, b: Rgb, t: number): Rgb {
 
 /** Elevation ramp: low green → tan → brown → light grey. */
 const HEIGHT_RAMP: Rgb[] = [[60, 120, 70], [170, 175, 100], [150, 110, 70], [225, 220, 215]];
+
+/** Fuel moisture ramp: dry tan → green-grey → wet blue, over 0 – MOISTURE_RAMP_MAX. */
+const MOISTURE_RAMP: Rgb[] = [[226, 196, 128], [150, 170, 140], [70, 120, 175], [25, 60, 150]];
+/** Upper end of the moisture ramp (normalised); about the highest moisture of extinction in the catalog. */
+export const MOISTURE_RAMP_MAX = 0.8;
+/** Moisture layer before a simulation exists (no moisture data yet). */
+const NO_DATA: Rgb = [95, 98, 104];
 
 function rampColor(ramp: Rgb[], t: number): Rgb {
   const x = Math.min(0.9999, Math.max(0, t)) * (ramp.length - 1);
@@ -74,6 +85,8 @@ export class GridRenderer {
       let c: Rgb;
       if (base === "heat") c = heat > 0 ? heatColor(heat) : [70, 70, 70];
       else if (base === "height") c = rampColor(HEIGHT_RAMP, (heights[i] - minHeight) / range);
+      // √ spreads the dry end, where real values sit (≈0.1 on a hot day), across more of the ramp.
+      else if (base === "moisture") c = frame ? rampColor(MOISTURE_RAMP, Math.sqrt(frame.moisture[i] / MOISTURE_RAMP_MAX)) : NO_DATA;
       else c = this.fuelRgb[fuel[i]];
 
       if (hillshade && base !== "heat") {
@@ -81,7 +94,7 @@ export class GridRenderer {
         c = [c[0] * s, c[1] * s, c[2] * s];
       }
 
-      switch (state) {
+      if (base === "fire") switch (state) {
         case FireState.Burning:
           c = mix(FLAME_LOW, FLAME_HIGH, heat / (IGNITION_HEAT * 1.5));
           break;
@@ -89,10 +102,10 @@ export class GridRenderer {
           c = mix(BURNED, c, 0.15);
           break;
         case FireState.Heating:
-          if (base !== "heat") c = mix(c, HEATING, 0.25 + 0.6 * Math.min(1, heat / 40));
+          c = mix(c, HEATING, 0.25 + 0.6 * Math.min(1, heat / 40));
           break;
         case FireState.Cooling:
-          if (base !== "heat") c = mix(c, COOLING, 0.35);
+          c = mix(c, COOLING, 0.35);
           break;
       }
       if (ignitions.has(i)) c = IGNITION_MARK;

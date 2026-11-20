@@ -158,6 +158,7 @@ ASP.NET Core minimal API that serves terrain grids and runs simulations for the 
 | `GET /api/simulations/{id}` | | full frame, which also resets the delta baseline |
 | `DELETE /api/grids/{id}`, `/api/simulations/{id}` | | `204` |
 
+- **Frames** carry `states`, `heat` and `moisture` per cell (moisture normalised 0–1, FMC / 35 %). Deltas include a cell when its state, heat (±0.05) or moisture (±0.005) changed.
 - **Wire conventions**: per-cell arrays are flat and row-major (`index = y * width + x`). `(0, 0)` is the north-west cell and y grows south. Wind is meteorological: the degrees it blows *from*, clockwise from north, converted by `WindCalculator.FromMeteorologicalDegrees`. `states` are `FireState` integers, and the names come in `fireStates`.
 - **Deltas**: each step or ignition returns only the cells whose state or heat (±0.05) changed since the previous update, with `fromTick` / `tick`. A simulation's updates are meant for one client: if it misses one, it GETs the simulation to resync.
 - **Storage**: grids and simulations live in memory and are dropped after 60 idle minutes or when more than 20 are stored (least recently used first). Restarting the server loses them. The settings are in the `FireSim` section of `appsettings.json`, together with the terrain disk cache folder (default: system temp) and the CORS origins (default: the Vite dev server, `http://localhost:5173`).
@@ -178,11 +179,12 @@ The Vite dev server proxies `/api` to the API. Set `FIRESIM_API` to point the pr
 1. **Area**: click the map to set the centre, then choose the width, height and cell size. A dashed rectangle previews the area, and a note warns when cells are finer than the data. *Generate grid* downloads the terrain (or uses *Synthetic* offline).
 2. **Weather**: wind direction is the direction the wind comes *from*. The arrow shows where it blows to.
 3. **Fire**: with *Place fire* selected, click cells to add or remove ignition points, then *Start*. *Play* / *Pause* / *Step* advance the run, with *Ticks per update* and *Delay* controlling the speed. Clicking during a run lights new fires. *Reset* keeps the grid and discards the simulation.
-4. **View**: vegetation, elevation or heat layer, hillshade, overlay opacity, and a topographic or OpenStreetMap basemap. Hovering shows the cell, fuel, height and fire state.
+4. **View**: the console app's view modes: **Fire** (vegetation plus fire states), **Vegetation**, **Elevation**, **Moisture** (fuel moisture once a simulation runs, dry tan to wet blue) and **Heat**. Also hillshade, overlay opacity, and a topographic or OpenStreetMap basemap. Hovering shows the cell, fuel, height, fire state and fuel moisture.
+5. **3D tab**: the grid as a cut-out terrain block. The relief surface carries the current layer, and soil-strata walls show the terrain profile on the four cut faces. Drag to orbit, right-drag or Shift-drag to pan, and use the wheel to zoom. Projection is axonometric (orthographic) by default, with a switch to perspective. There's a vertical exaggeration slider (1–5×) and camera presets (isometric NW/NE/SW/SE, top). Ignition clicks, the live fire animation and the hover info work the same as on the map; a drag never ignites.
 
-The grid is drawn on a canvas with one pixel per cell, pinned to the grid's four corner coordinates through a MapLibre canvas source. Updates apply the API's deltas to a client-side frame (`FireFrame`) and resync from a full snapshot if one is missed. The basemaps are community tile servers (OpenTopoMap, OpenStreetMap) with fair-use policies; a public deployment needs its own tile provider.
+The grid is drawn on a canvas with one pixel per cell, pinned to the grid's four corner coordinates through a MapLibre canvas source. The 3D view (three.js, loaded only when the 3D tab first opens) uses the same canvas as its surface texture, so every layer looks identical in both views. Its mesh has a vertex per cell corner, decimated to at most 512 segments per side on large grids, while the texture keeps per-cell detail. Updates apply the API's deltas to a client-side frame (`FireFrame`) and resync from a full snapshot if one is missed. The basemaps are community tile servers (OpenTopoMap, OpenStreetMap) with fair-use policies; a public deployment needs its own tile provider.
 
-`npm test` runs the Vitest unit tests (geometry and frame logic), and `npm run build` type-checks and bundles into `web/dist`.
+`npm test` runs the Vitest unit tests (geometry, frame and 3D mesh logic), and `npm run build` type-checks and bundles into `web/dist`.
 
 ### Known limitations / simplifications (from in-code TODOs)
 
@@ -215,6 +217,7 @@ These are real gaps in the current model, not just style notes — worth knowing
 - [x] Step 3: `FireSim.Api` (ASP.NET Core): grid generation, simulation sessions, delta updates
 - [x] Step 4: `web/` frontend: map selection, grid overlay, fire animation
 - [x] Move wind conversion into Core (`WindCalculator.FromMeteorologicalDegrees`)
+- [x] 3D axonometric terrain-block viewport (Map | 3D tabs), with the console view modes (Fire, Vegetation, Elevation, Moisture, Heat)
 - [ ] *Later*: push updates over SignalR instead of client-driven `step` calls, if polling becomes limiting
 - [ ] *Later*: engine calibration for the cell size (see *Notes for future development*)
 

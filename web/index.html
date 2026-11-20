@@ -75,8 +75,10 @@
         <div class="row">
           <label>Layer
             <select id="layer">
-              <option value="fuel">Vegetation</option>
+              <option value="fire">Fire</option>
+              <option value="vegetation">Vegetation</option>
               <option value="height">Elevation</option>
+              <option value="moisture">Moisture</option>
               <option value="heat">Heat</option>
             </select>
           </label>
@@ -91,13 +93,41 @@
           <label class="radio"><input id="hillshade" type="checkbox" checked /> Hillshade</label>
           <label>Opacity <input id="opacity" type="range" min="0" max="1" step="0.05" value="0.85" /></label>
         </div>
+        <div id="view3d-controls" hidden>
+          <div class="row">
+            <label>Vertical exaggeration <span id="exaggeration-value">1.5×</span>
+              <input id="exaggeration" type="range" min="1" max="5" step="0.25" value="1.5" />
+            </label>
+            <label>Projection
+              <select id="projection">
+                <option value="ortho">Axonometric</option>
+                <option value="perspective">Perspective</option>
+              </select>
+            </label>
+          </div>
+          <div class="row presets">
+            <button data-preset="nw" title="Isometric from the north-west">NW</button>
+            <button data-preset="ne" title="Isometric from the north-east">NE</button>
+            <button data-preset="sw" title="Isometric from the south-west">SW</button>
+            <button data-preset="se" title="Isometric from the south-east (default)">SE</button>
+            <button data-preset="top" title="Straight down, north up">Top</button>
+          </div>
+          <p class="hint">Drag to orbit · right-drag or Shift-drag to pan · wheel to zoom.</p>
+        </div>
         <ul class="legend" id="legend"></ul>
         <p class="info" id="hover-info"></p>
       </section>
 
       <footer id="attribution"></footer>
     </aside>
-    <main id="map"></main>
+    <main id="viewport">
+      <nav class="tabs" role="tablist">
+        <button id="tab-map" role="tab" class="active" aria-selected="true">Map</button>
+        <button id="tab-3d" role="tab" aria-selected="false" disabled title="Generate a grid first">3D</button>
+      </nav>
+      <div id="map"></div>
+      <div id="view3d" hidden></div>
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

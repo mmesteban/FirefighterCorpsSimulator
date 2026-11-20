@@ -7,6 +7,7 @@ import { BASEMAP_LAYERS, basemapStyle, type Basemap } from "./basemap";
 import { FireFrame } from "./frame";
 import { cellAt, checkGridRequest, gridQuad, previewQuad, type Quad } from "./geo";
 import { GridRenderer, type BaseLayer } from "./render";
+import type { CameraPreset, Projection, TerrainView } from "./view3d/TerrainView";
 
 // ---------- DOM helpers ----------
 
@@ -34,6 +35,14 @@ const els = {
   legend: $("legend"),
   hoverInfo: $("hover-info"),
   attribution: $("attribution"),
+  tabMap: $<HTMLButtonElement>("tab-map"),
+  tab3d: $<HTMLButtonElement>("tab-3d"),
+  mapContainer: $("map"),
+  view3dContainer: $("view3d"),
+  view3dControls: $("view3d-controls"),
+  exaggeration: $<HTMLInputElement>("exaggeration"),
+  exaggerationValue: $("exaggeration-value"),
+  projection: $<HTMLSelectElement>("projection"),
 };
 
 function setStatus(el: HTMLElement, text: string, kind: "" | "ok" | "error" = "") {
@@ -51,6 +60,7 @@ function formatDuration(seconds: number): string {
 // ---------- State ----------
 
 type ClickMode = "area" | "ignite";
+type ActiveView = "map" | "3d";
 
 const state = {
   fuels: [] as Fuel[],
@@ -63,6 +73,8 @@ const state = {
   busy: false,
   clickMode: "area" as ClickMode,
   generateAbort: null as AbortController | null,
+  activeView: "map" as ActiveView,
+  view: null as TerrainView | null,
 };
 
 // ---------- Map ----------
@@ -110,13 +122,94 @@ function showGridOnMap(renderer: GridRenderer, quad: Quad) {
 
 function redraw() {
   if (!state.renderer) return;
-  state.renderer.draw(state.sim?.frame ?? null, els.layer.value as BaseLayer, els.hillshade.checked, state.pending);
+  // The 3D view is lit, so baked-in hillshade would shade the relief twice.
+  const hillshade = els.hillshade.checked && state.activeView === "map";
+  state.renderer.draw(state.sim?.frame ?? null, els.layer.value as BaseLayer, hillshade, state.pending);
   const source = map.getSource("grid") as CanvasSource | undefined;
   if (source) {
     // play() + pause() re-uploads the canvas once without animating every frame.
     source.play();
     source.pause();
   }
+  state.view?.textureChanged();
+}
+
+// ---------- 3D view ----------
+
+/** Loads three.js on first use (code-split) and shows the current grid in it. */
+async function ensureView(): Promise<TerrainView> {
+  if (!state.view) {
+    const { TerrainView } = await import("./view3d/TerrainView");
+    state.view = new TerrainView(els.view3dContainer);
+    state.view.setExaggeration(Number(els.exaggeration.value));
+    wire3dPointer(state.view);
+  }
+  if (state.grid && state.renderer && state.view.gridId !== state.grid.id)
+    state.view.setGrid(state.grid, state.renderer.canvas);
+  return state.view;
+}
+
+async function switchView(view: ActiveView) {
+  if (view === "3d" && !state.grid) return;
+  state.activeView = view;
+  els.tabMap.classList.toggle("active", view === "map");
+  els.tab3d.classList.toggle("active", view === "3d");
+  els.tabMap.setAttribute("aria-selected", String(view === "map"));
+  els.tab3d.setAttribute("aria-selected", String(view === "3d"));
+  els.mapContainer.hidden = view !== "map";
+  els.view3dContainer.hidden = view !== "3d";
+  els.view3dControls.hidden = view !== "3d";
+
+  if (view === "3d") {
+    try {
+      const v = await ensureView();
+      v.setVisible(true);
+    } catch (e) {
+      setStatus(els.gridStatus, `3D view unavailable: ${errorText(e)}`, "error");
+      return switchView("map");
+    }
+  } else {
+    state.view?.setVisible(false);
+    map.resize();
+  }
+  setClickMode(state.clickMode);
+  redraw();
+}
+
+/** Clicks (not drags) on the 3D surface act like map clicks; hovering shows cell info. */
+function wire3dPointer(view: TerrainView) {
+  const canvas = view.canvas;
+  let down: { x: number; y: number } | null = null;
+  let hoverQueued = false;
+  let lastMove: PointerEvent | null = null;
+
+  canvas.addEventListener("pointerdown", (e) => {
+    down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    if (!down || e.button !== 0) return;
+    const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+    down = null;
+    if (moved > 4) return; // that was an orbit/pan drag
+    if (state.clickMode === "area") {
+      els.modeHint.textContent = "In 3D, choose “Place fire” to click cells; select a new area on the Map tab.";
+      return;
+    }
+    const cell = view.pickCell(e.clientX, e.clientY);
+    if (cell) void handleCellClick(cell);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    lastMove = e;
+    if (hoverQueued || e.buttons !== 0) return; // skip picking while dragging
+    hoverQueued = true;
+    requestAnimationFrame(() => {
+      hoverQueued = false;
+      if (!lastMove) return;
+      const cell = view.pickCell(lastMove.clientX, lastMove.clientY);
+      els.hoverInfo.textContent = cell ? describeCell(cell) : "";
+    });
+  });
+  canvas.addEventListener("pointerleave", () => (els.hoverInfo.textContent = ""));
 }
 
 // ---------- Area selection ----------
@@ -183,6 +276,9 @@ async function generateGrid() {
     state.pending.clear();
     state.renderer = new GridRenderer(grid, state.fuels);
     showGridOnMap(state.renderer, gridQuad(grid));
+    state.view?.setGrid(grid, state.renderer.canvas);
+    els.tab3d.disabled = false;
+    els.tab3d.title = "";
     redraw();
 
     const secs = ((performance.now() - started) / 1000).toFixed(1);
@@ -382,7 +478,8 @@ async function resetSimulation() {
   redraw();
 }
 
-async function onIgniteClick(cell: CellRef) {
+/** Ignition click on a cell, from the map or the 3D view. */
+async function handleCellClick(cell: CellRef) {
   const grid = state.grid!;
   const index = cell.y * grid.width + cell.x;
 
@@ -419,10 +516,12 @@ const STATE_NAMES = Object.fromEntries(Object.entries(FireState).map(([k, v]) =>
 function onHover(e: MapMouseEvent) {
   const grid = state.grid;
   const cell = grid ? cellAt(grid, { latitude: e.lngLat.lat, longitude: e.lngLat.lng }) : null;
-  if (!grid || !cell) {
-    els.hoverInfo.textContent = "";
-    return;
-  }
+  els.hoverInfo.textContent = cell ? describeCell(cell) : "";
+}
+
+/** One-line description of a cell for the hover info (shared by the map and the 3D view). */
+function describeCell(cell: CellRef): string {
+  const grid = state.grid!;
   const i = cell.y * grid.width + cell.x;
   const fuelId = grid.fuelLegend[grid.fuel[i]];
   const fuelName = state.fuels.find((f) => f.id.toLowerCase() === fuelId.toLowerCase())?.displayName ?? fuelId;
@@ -431,8 +530,9 @@ function onHover(e: MapMouseEvent) {
     const s = state.sim.frame.states[i];
     text += ` · ${STATE_NAMES[s]}`;
     if (state.sim.frame.heat[i] > 0) text += ` (heat ${state.sim.frame.heat[i].toFixed(1)})`;
+    text += ` · moisture ${(state.sim.frame.moisture[i] * 35).toFixed(1)} %`; // normalised → FMC %
   }
-  els.hoverInfo.textContent = text;
+  return text;
 }
 
 // ---------- Wiring ----------
@@ -447,7 +547,7 @@ map.on("click", (e) => {
     return;
   }
   const cell = cellAt(state.grid, { latitude: e.lngLat.lat, longitude: e.lngLat.lng });
-  if (cell) void onIgniteClick(cell);
+  if (cell) void handleCellClick(cell);
 });
 map.on("mousemove", onHover);
 
@@ -469,7 +569,11 @@ els.play.addEventListener("click", () => {
   void playLoop();
 });
 
-els.layer.addEventListener("change", redraw);
+els.layer.addEventListener("change", () => {
+  if (els.layer.value === "moisture" && !state.sim)
+    els.hoverInfo.textContent = "Moisture data appears once the simulation is started.";
+  redraw();
+});
 els.hillshade.addEventListener("change", redraw);
 els.opacity.addEventListener("input", () => {
   if (map.getLayer("grid")) map.setPaintProperty("grid", "raster-opacity", Number(els.opacity.value));
@@ -478,6 +582,18 @@ els.basemap.addEventListener("change", () => {
   for (const id of BASEMAP_LAYERS)
     map.setLayoutProperty(id, "visibility", id === (els.basemap.value as Basemap) ? "visible" : "none");
 });
+
+els.tabMap.addEventListener("click", () => void switchView("map"));
+els.tab3d.addEventListener("click", () => void switchView("3d"));
+els.exaggeration.addEventListener("input", () => {
+  const k = Number(els.exaggeration.value);
+  els.exaggerationValue.textContent = `${k}×`;
+  state.view?.setExaggeration(k);
+});
+els.projection.addEventListener("change", () => state.view?.setProjection(els.projection.value as Projection));
+document.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((b) =>
+  b.addEventListener("click", () => state.view?.setPreset(b.dataset.preset as CameraPreset)),
+);
 
 // ---------- Startup ----------
 
