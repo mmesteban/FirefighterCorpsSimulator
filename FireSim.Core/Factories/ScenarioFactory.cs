@@ -77,6 +77,48 @@ namespace FireSim.Core.Factories
 
 
         /// <summary>
+        /// Builds a simulation from an externally supplied grid (e.g. real terrain fetched from DEM and
+        /// land-cover data). Both arrays are indexed [x, y] (width first, y = 0 is the top/north row)
+        /// and must have the same dimensions. Fuel ids are resolved through <see cref="FuelCatalog"/>.
+        /// </summary>
+        /// <param name="heights">Terrain height of each cell, in metres.</param>
+        /// <param name="fuelIds">FuelCatalog id of each cell (case-insensitive).</param>
+        /// <param name="cellSizeMeters">Side length of a cell in metres.</param>
+        /// <param name="weather">Weather to use; defaults to <see cref="WeatherState()"/> if null.</param>
+        public static Simulation CreateFromGrid(float[,] heights, string[,] fuelIds, float cellSizeMeters, WeatherState? weather = null)
+        {
+            ArgumentNullException.ThrowIfNull(heights);
+            ArgumentNullException.ThrowIfNull(fuelIds);
+
+            int width = heights.GetLength(0);
+            int height = heights.GetLength(1);
+            if (width == 0 || height == 0)
+                throw new ArgumentException("Grid must have at least one cell.", nameof(heights));
+            if (fuelIds.GetLength(0) != width || fuelIds.GetLength(1) != height)
+                throw new ArgumentException("Heights and fuel ids must have the same dimensions.", nameof(fuelIds));
+
+            var map = new GridMap(width, height, cellSizeMeters);
+
+            for (int x = 0; x < width; x++)
+            {
+                for (int y = 0; y < height; y++)
+                {
+                    string id = fuelIds[x, y];
+                    if (!FuelCatalog.TryGet(id, out var fuel))
+                        throw new ArgumentException($"Unknown fuel id '{id}' at ({x},{y}).", nameof(fuelIds));
+
+                    map.Cells[x, y].Height = heights[x, y];
+                    map.Cells[x, y].Fuel = fuel;
+                }
+            }
+            map.RecomputeHeightStats();
+
+            var simulation = new Simulation(map, weather ?? new WeatherState());
+            ApplyEquilibriumMoisture(simulation);
+            return simulation;
+        }
+
+        /// <summary>
         /// Sets every cell's starting fuel moisture to max(weather equilibrium, ground wetness).
         /// Call after changing the weather or ground moisture before the simulation runs.
         /// </summary>

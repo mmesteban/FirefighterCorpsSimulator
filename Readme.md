@@ -121,6 +121,27 @@ All three factors are multiplicative, so they compound (e.g. a downwind, uphill,
 
 `GridMap` stores cells in a 2D array and exposes `GetNeighbours(x, y)`, which yields the up-to-8 valid Moore-neighbourhood cells (diagonals included, out-of-bounds skipped). Each cell is a square of side `GridMap.CellSizeMeters` (default `30` m, typical for DEM / Landsat rasters, set via the `GridMap` constructor or the factory `cellSizeMeters` parameter). Heights are in metres. One tick represents `Simulation.TickDurationSeconds` (default `60` s), and `Simulation.ElapsedTime` is shown in the console. The tick duration is nominal for now: the fuel and heat constants haven't been calibrated against real rates of spread. At the defaults, grass with no wind advances about one 30 m cell every 3.2 ticks.
 
+## Real terrain (FireSim.Terrain)
+
+`FireSim.Terrain` turns a map selection into a grid the engine can run: a centre point (lat/lon), a size in cells and a cell size in metres (`GridRequest`, max 1000 cells and 50 km per side).
+
+```csharp
+using var http = new HttpClient();
+var builder = TerrainGridBuilder.CreateDefault(http, cacheDirectory: "terrain-cache");
+TerrainGrid grid = await builder.BuildAsync(new GridRequest(new GeoPoint(40.75, -4.03), 200, 150, 30));
+Simulation sim = grid.ToSimulation(new WeatherState(windSpeed: 15, windDirection: 90, temperature: 30, humidity: 20));
+```
+
+- **Geometry** (`GridGeometry`): cell `(0, 0)` is the north-west corner, x grows east and y grows south, the same as `GridMap.Cells[x, y]`. It uses a local projection on the WGS84 ellipsoid, so neighbouring cell centres are `CellSizeMeters` apart to within 0.1 %.
+- **Height**: the Copernicus DEM GLO-30 (≈30 m), bilinearly interpolated at each cell centre. Missing tiles (open ocean) give 0 m.
+- **Land cover**: ESA WorldCover 2021 (10 m). Each cell takes the most frequent class among n×n samples inside it. n adapts to the cell size (`ceil(cell / 10 m)`, clamped to 1–5): 1 sample for cells of 10 m or less, 3×3 for 30 m and 5×5 from 50 m. `LandCoverSamplesPerAxis` fixes n instead. Missing tiles count as water.
+- **Cells finer than the data** (e.g. 5 m or 1 m) are supported: heights are interpolated smoothly between DEM pixels and land cover repeats each 10 m pixel, so no detail is invented. `TerrainGrid.Resolution` reports the cell size, the source resolutions, the sample count and the `CellsFinerThanElevation` / `CellsFinerThanLandCover` flags, so the UI can warn the user. Remember that the engine is still calibrated for 30 m cells (see *Notes for future development*).
+- **Fuel mapping** (`LandCoverFuelMapper`): tree cover → pine forest; shrubland and mangroves → shrub; grassland, cropland and moss → grass; built-up, bare and unknown → rock; water, snow and wetland → water. The constructor takes overrides for when more fuel types exist.
+- **Data access**: both datasets are public Cloud-Optimized GeoTIFFs on AWS Open Data and need no account or API key. `CloudGeoTiff` is a small built-in reader with no GDAL dependency. It downloads the header and only the 1024×1024 tiles the grid touches, through HTTP range requests. Tiles are kept in memory per source instance and, if a `cacheDirectory` is given, on disk.
+- **Offline**: `TerrainGridBuilder.CreateSynthetic()` gives deterministic hills and a vegetation mosaic for tests and for frontend work without network access. Custom data plugs in through `IElevationSource` / `ILandCoverSource`.
+- **Attribution required** wherever the data is shown: "Contains modified Copernicus DEM data (© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA)" and "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium" (CC-BY 4.0).
+- **Limitations**: the DEM is a surface model, so heights include the tree canopy and buildings. Wetlands are treated as water until a wet-grass fuel (or `GroundMoisture`) is set from land cover. Grids that cross the ±180° meridian are not handled.
+
 ### Known limitations / simplifications (from in-code TODOs)
 
 These are real gaps in the current model, not just style notes — worth knowing before trusting simulation output:
@@ -143,8 +164,15 @@ These are real gaps in the current model, not just style notes — worth knowing
 
 
 # Sprint 7
-- [ ] Implement testing structure in FireSim.Tests
-- [ ] 
+- [x] Implement testing structure in FireSim.Tests (references Core and Terrain)
+- [ ] Engine tests (heat transfer, moisture, slope/wind factors)
+
+# Web app
+- [x] Step 1: `ScenarioFactory.CreateFromGrid`, which builds a simulation from external height/fuel arrays
+- [x] Step 2: `FireSim.Terrain`, which builds a terrain grid from Copernicus DEM and ESA WorldCover
+- [ ] Step 3: `FireSim.Api` (ASP.NET Core): grid generation, simulation sessions, tick streaming
+- [ ] Step 4: `web/` frontend: map selection, grid overlay, fire animation
+- [ ] Move `ToEngineDegrees` (wind "from" → engine degrees) from the console into Core so the API can share it
 
 # Documentation & investigation
 - [ ] Get my hands on a good wildfire sim paper using cellular automata and read it.

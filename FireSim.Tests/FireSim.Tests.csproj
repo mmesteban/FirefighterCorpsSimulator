@@ -20,4 +20,9 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\FireSim.Core\FireSim.Core.csproj" />
+    <ProjectReference Include="..\FireSim.Terrain\FireSim.Terrain.csproj" />
+  </ItemGroup>
+
 </Project>
