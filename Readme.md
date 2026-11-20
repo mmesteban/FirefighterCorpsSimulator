@@ -142,6 +142,28 @@ Simulation sim = grid.ToSimulation(new WeatherState(windSpeed: 15, windDirection
 - **Attribution required** wherever the data is shown: "Contains modified Copernicus DEM data (© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA)" and "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium" (CC-BY 4.0).
 - **Limitations**: the DEM is a surface model, so heights include the tree canopy and buildings. Wetlands are treated as water until a wet-grass fuel (or `GroundMoisture`) is set from land cover. Grids that cross the ±180° meridian are not handled.
 
+## Web API (FireSim.Api)
+
+ASP.NET Core minimal API that serves terrain grids and runs simulations for the web frontend. Start it with `dotnet run --project FireSim.Api` (http://localhost:5020). [FireSim.Api.http](FireSim.Api/FireSim.Api.http) has ready-made requests.
+
+| Method & path | Body | Returns |
+|---|---|---|
+| `GET /api/health` | | `{ status: "ok" }` |
+| `GET /api/fuels` | | fuel types: id, name, `#rrggbb` colour, burnable, … |
+| `POST /api/grids` | `{ latitude, longitude, width, height, cellSizeMeters, source: "Copernicus" \| "Synthetic" }` | `201` grid: id, bounds (corner lat/lons), resolution info, `fuelLegend` + `fuel` indices, `heights`, attribution |
+| `GET /api/grids/{id}` | | the same grid |
+| `POST /api/simulations` | `{ gridId, weather: { windFromDegrees, windSpeedKmh, temperatureCelsius, humidityPercent }, ignitions: [{x, y}] }` | `201` id, stats, full frame (`states`, `heat`) |
+| `POST /api/simulations/{id}/step` | `{ ticks }` (1–100, default 1) | delta: changed cells since the last update |
+| `POST /api/simulations/{id}/ignitions` | `{ cells: [{x, y}] }` | delta, plus `ignored` cells (non-burnable or already burned) |
+| `GET /api/simulations/{id}` | | full frame, which also resets the delta baseline |
+| `DELETE /api/grids/{id}`, `/api/simulations/{id}` | | `204` |
+
+- **Wire conventions**: per-cell arrays are flat and row-major (`index = y * width + x`). `(0, 0)` is the north-west cell and y grows south. Wind is meteorological: the degrees it blows *from*, clockwise from north, converted by `WindCalculator.FromMeteorologicalDegrees`. `states` are `FireState` integers, and the names come in `fireStates`.
+- **Deltas**: each step or ignition returns only the cells whose state or heat (±0.05) changed since the previous update, with `fromTick` / `tick`. A simulation's updates are meant for one client: if it misses one, it GETs the simulation to resync.
+- **Storage**: grids and simulations live in memory and are dropped after 60 idle minutes or when more than 20 are stored (least recently used first). Restarting the server loses them. The settings are in the `FireSim` section of `appsettings.json`, together with the terrain disk cache folder (default: system temp) and the CORS origins (default: the Vite dev server, `http://localhost:5173`).
+- **Errors**: `400` validation problem details, `404` unknown or expired id, `502` when terrain data can't be downloaded.
+- **Payloads**: responses are Brotli/gzip compressed. A 200×150 grid is about 300 KB of JSON and about 100 KB over the wire.
+
 ### Known limitations / simplifications (from in-code TODOs)
 
 These are real gaps in the current model, not just style notes — worth knowing before trusting simulation output:
@@ -170,9 +192,11 @@ These are real gaps in the current model, not just style notes — worth knowing
 # Web app
 - [x] Step 1: `ScenarioFactory.CreateFromGrid`, which builds a simulation from external height/fuel arrays
 - [x] Step 2: `FireSim.Terrain`, which builds a terrain grid from Copernicus DEM and ESA WorldCover
-- [ ] Step 3: `FireSim.Api` (ASP.NET Core): grid generation, simulation sessions, tick streaming
+- [x] Step 3: `FireSim.Api` (ASP.NET Core): grid generation, simulation sessions, delta updates
 - [ ] Step 4: `web/` frontend: map selection, grid overlay, fire animation
-- [ ] Move `ToEngineDegrees` (wind "from" → engine degrees) from the console into Core so the API can share it
+- [x] Move wind conversion into Core (`WindCalculator.FromMeteorologicalDegrees`)
+- [ ] *Later*: push updates over SignalR instead of client-driven `step` calls, if polling becomes limiting
+- [ ] *Later*: engine calibration for the cell size (see *Notes for future development*)
 
 # Documentation & investigation
 - [ ] Get my hands on a good wildfire sim paper using cellular automata and read it.

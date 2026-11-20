@@ -11,6 +11,7 @@ Wildfire spread simulator (cellular automaton) in C# / .NET 8. `Readme.md` holds
 ```bash
 dotnet build FirefighterCorpsSimulator.sln
 dotnet run --project FireSim.Console          # interactive ASCII simulation
+dotnet run --project FireSim.Api              # web API on http://localhost:5020 (see FireSim.Api/FireSim.Api.http)
 dotnet test FireSim.Tests                      # xUnit
 dotnet test FireSim.Tests --filter "FullyQualifiedName~ClassName.MethodName"   # single test
 ```
@@ -22,7 +23,8 @@ There is no linter or formatter configured.
 - **FireSim.Core**: class library with all simulation logic. No UI dependencies.
 - **FireSim.Console**: runnable harness that references Core. Renders the grid with 24-bit ANSI escape codes. `ConsoleRenderer.EnableAnsiSupport()` P/Invokes `kernel32` to enable VT processing on classic Windows consoles. Each frame is built into a single `StringBuilder` and written once (cursor-home plus clear-to-EOL, never `Console.Clear`) to avoid flicker. Keep that approach when changing the renderer.
 - **FireSim.Terrain**: class library (references Core) that builds a `TerrainGrid` (heights, land cover, fuel ids) for a lat/lon, grid size and cell size, then `ToSimulation()` via `ScenarioFactory.CreateFromGrid`. `TerrainGridBuilder` takes an `IElevationSource` and an `ILandCoverSource`. The real ones are `CopernicusDemSource` and `EsaWorldCoverSource` (public COGs on AWS, read by the built-in `GeoTiff/CloudGeoTiff` range reader). `SyntheticTerrainSource` is the offline one. `GridGeometry` defines the cell ↔ lat/lon mapping: (0,0) = NW, y grows south. Land-cover classes map to fuels in `LandCoverFuelMapper`. Sources report their pixel size (`ElevationResolutionMeters` / `LandCoverResolutionMeters`). The builder picks land-cover samples per cell from it (`GetAdaptiveSamplesPerAxis`) and records everything in `TerrainGrid.Resolution`. Internals are visible to FireSim.Tests.
-- **FireSim.Tests**: xUnit project referencing Core and Terrain. Tests are under `Core/` and `Terrain/`. Network-free: `Terrain/TestTiff.cs` writes in-memory GeoTIFFs and serves them through a fake range-request `HttpMessageHandler`.
+- **FireSim.Api**: ASP.NET Core minimal API (references Core and Terrain). Endpoints are in `Endpoints/`, wire records in `Contracts/Dtos.cs` (flat row-major arrays, meteorological wind) and mapping in `Contracts/DtoMapper.cs`. Grids (`StoredGrid`) and simulations (`SimulationSession`) live in singleton `ExpiringStore<T>`s (idle timeout + LRU cap). A `Simulation` is not thread-safe, so every access goes through `session.Gate`. `SimulationSession` keeps the last-sent states and heat so it can return deltas. `CaptureFrame()` resets that baseline. `TerrainService` creates a new `TerrainGridBuilder` per request, so tile memory isn't kept; repeat areas come from the disk cache. Settings live in the `FireSim` section of `ApiOptions` / appsettings. `Program` is `public partial` for `WebApplicationFactory`.
+- **FireSim.Tests**: xUnit project referencing Core, Terrain and Api. Tests are under `Core/`, `Terrain/` and `Api/`. The API tests run the real HTTP pipeline with synthetic terrain. Network-free: `Terrain/TestTiff.cs` writes in-memory GeoTIFFs and serves them through a fake range-request `HttpMessageHandler`.
 
 ## Architecture
 
@@ -35,7 +37,7 @@ There is no linter or formatter configured.
 
 ## Conventions and gotchas
 
-- The scenario is chosen at startup by `FireSim.Console/SimulationSetup.cs`: CLI flags (`--wind-dir`, `--wind-speed`, `--start`, `--terrain`, `--cell-size`, `--temp`, `--humidity`, `--defaults`, `--help`; `--cell-size` is flag-only, not prompted), with interactive prompts for anything missing or invalid. User wind direction is meteorological "from" (0° = from north/top, clockwise) and is converted with `ToEngineDegrees` (`from + 90`). Moisture overrides are still commented-out lines in `Program.cs`.
+- The scenario is chosen at startup by `FireSim.Console/SimulationSetup.cs`: CLI flags (`--wind-dir`, `--wind-speed`, `--start`, `--terrain`, `--cell-size`, `--temp`, `--humidity`, `--defaults`, `--help`; `--cell-size` is flag-only, not prompted), with interactive prompts for anything missing or invalid. User wind direction is meteorological "from" (0° = from north/top, clockwise) and is converted with `WindCalculator.FromMeteorologicalDegrees` (`from + 90`), which the console's `ToEngineDegrees` and the API both use. Moisture overrides are still commented-out lines in `Program.cs`.
 - Grid indexing is `Cells[x, y]` (width first). The renderer's internal buffer is `[y, x]`.
 - `GridMap.MinHeight`, `MaxHeight` and `Heightpercentiles` are cached. Call `GridMap.RecomputeHeightStats()` after assigning heights (the scenario factories do), or the height overlay is stale.
 - `GridMap` lives in namespace `FireSim.Core` even though the file is under `Models/`. Other models use `FireSim.Core.Models`. The console project's namespace is `FireSim.ConsoleUI`.

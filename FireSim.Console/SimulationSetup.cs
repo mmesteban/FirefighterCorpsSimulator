@@ -210,9 +210,9 @@ namespace FireSim.ConsoleUI
         /// <summary>
         /// Converts a meteorological "from" direction (clockwise from north, north = top of screen)
         /// to the engine's convention (0° = blowing toward +x, 90° = blowing toward +y / screen down).
-        /// Blowing toward = from + 180; compass to engine = -90; total = from + 90.
+        /// See <see cref="WindCalculator.FromMeteorologicalDegrees"/>.
         /// </summary>
-        public static int ToEngineDegrees(int windFromDegrees) => (windFromDegrees + 90) % 360;
+        public static int ToEngineDegrees(int windFromDegrees) => (int)WindCalculator.FromMeteorologicalDegrees(windFromDegrees);
 
         public static Simulation Build(SimulationOptions options, int width = 80, int height = 40)
         {

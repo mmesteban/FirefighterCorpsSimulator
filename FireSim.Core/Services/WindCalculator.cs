@@ -3,6 +3,17 @@
 public static class WindCalculator
 {
     /// <summary>
+    /// Converts a meteorological "from" direction (degrees clockwise from north; north = top of the grid,
+    /// row y = 0) to the engine's convention (0° = blowing toward +x / east, 90° = toward +y / south).
+    /// Blowing toward = from + 180; compass to engine = -90; total = from + 90. Result in [0, 360).
+    /// </summary>
+    public static float FromMeteorologicalDegrees(float windFromDegrees)
+    {
+        float engine = (windFromDegrees + 90f) % 360f;
+        return engine < 0 ? engine + 360f : engine;
+    }
+
+    /// <summary>
     /// Creates a wind vector alignment calculationbetween source and target coords.
     /// Target downwind = 1
     /// Taget  crosswind = 0

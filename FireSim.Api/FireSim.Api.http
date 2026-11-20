@@ -1,0 +1,49 @@
+# Manual requests for FireSim.Api (VS Code REST Client / Visual Studio .http support).
+# Start the server first:  dotnet run --project FireSim.Api   (http://localhost:5020)
+
+@api = http://localhost:5020
+
+GET {{api}}/api/health
+
+###
+GET {{api}}/api/fuels
+
+### Real terrain (Copernicus DEM + ESA WorldCover). Use "Synthetic" to work offline.
+# @name grid
+POST {{api}}/api/grids
+Content-Type: application/json
+
+{
+  "latitude": 40.75,
+  "longitude": -4.03,
+  "width": 200,
+  "height": 150,
+  "cellSizeMeters": 30,
+  "source": "Copernicus"
+}
+
+### Wind is meteorological: degrees the wind blows FROM (225 = from the south-west).
+# @name sim
+POST {{api}}/api/simulations
+Content-Type: application/json
+
+{
+  "gridId": "{{grid.response.body.$.id}}",
+  "weather": { "windFromDegrees": 225, "windSpeedKmh": 25, "temperatureCelsius": 32, "humidityPercent": 15 },
+  "ignitions": [ { "x": 100, "y": 75 } ]
+}
+
+###
+POST {{api}}/api/simulations/{{sim.response.body.$.id}}/step
+Content-Type: application/json
+
+{ "ticks": 10 }
+
+###
+POST {{api}}/api/simulations/{{sim.response.body.$.id}}/ignitions
+Content-Type: application/json
+
+{ "cells": [ { "x": 20, "y": 20 } ] }
+
+### Full snapshot (also resets the delta baseline)
+GET {{api}}/api/simulations/{{sim.response.body.$.id}}
