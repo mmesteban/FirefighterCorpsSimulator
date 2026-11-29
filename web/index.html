@@ -88,10 +88,14 @@
             </select>
           </label>
         </div>
+        <div class="row">
+          <label class="radio" title="Draw each cell as the console app's character"><input id="ascii" type="checkbox" /> ASCII mode</label>
+          <span class="hint" id="ascii-hint"></span>
+        </div>
         <div class="row" id="smoke-row" hidden>
           <label class="radio"><input id="smoke" type="checkbox" checked /> Smoke over fire fronts</label>
         </div>
-        <p class="hint keys">Keys: <kbd>V</kbd> (or <kbd>F</kbd>) Vegetation · <kbd>H</kbd> Elevation · <kbd>M</kbd> Moisture · <kbd>T</kbd> Heat · <kbd>C</kbd> / <kbd>⇧C</kbd> cycle · <kbd>Space</kbd> play/pause · <kbd>→</kbd> step</p>
+        <p class="hint keys">Keys: <kbd>V</kbd> (or <kbd>F</kbd>) Vegetation · <kbd>H</kbd> Elevation · <kbd>M</kbd> Moisture · <kbd>T</kbd> Heat · <kbd>C</kbd> / <kbd>⇧C</kbd> cycle · <kbd>A</kbd> ASCII mode ·<kbd>Space</kbd> play/pause · <kbd>→</kbd> step</p>
         <div class="row">
           <label class="radio"><input id="hillshade" type="checkbox" checked /> Hillshade</label>
           <label>Opacity <input id="opacity" type="range" min="0" max="1" step="0.05" value="0.85" /></label>

@@ -49,7 +49,7 @@ namespace FireSim.Api.Contracts
         }
 
         public static FuelDto ToDto(this FuelDefinition f) => new(
-            f.Id, f.DisplayName, $"#{f.Color.R:x2}{f.Color.G:x2}{f.Color.B:x2}", f.IsBurnable,
+            f.Id, f.DisplayName, $"#{f.Color.R:x2}{f.Color.G:x2}{f.Color.B:x2}", f.Symbol.ToString(), f.IsBurnable,
             f.FuelLoad, float.IsFinite(f.IgnitionThreshold) ? f.IgnitionThreshold : null, f.MoistureOfExtinction);
 
         public static string[] FireStateNames { get; } = Enum.GetNames<FireState>();

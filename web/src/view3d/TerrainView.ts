@@ -106,17 +106,33 @@ export class TerrainView {
   }
 
   /** Shows a new grid; its canvas (from GridRenderer) becomes the top-surface texture. */
-  setGrid(grid: Grid, canvas: HTMLCanvasElement): void {
+  setGrid(grid: Grid, canvas: HTMLCanvasElement, smooth = false): void {
     this.grid = grid;
+    this.makeTexture(canvas, smooth);
+    this.rebuild();
+    this.setPreset("se");
+  }
+
+  /**
+   * Swaps the surface canvas (e.g. for the ASCII-mode character canvas) without rebuilding the
+   * block or moving the camera. `smooth` = mipmapped minification, for text that is drawn small.
+   */
+  setTextureCanvas(canvas: HTMLCanvasElement, smooth: boolean): void {
+    if (!this.grid) return;
+    this.makeTexture(canvas, smooth);
+    if (this.topMesh) (this.topMesh.material as THREE.MeshLambertMaterial).map = this.texture;
+    this.requestRender();
+  }
+
+  private makeTexture(canvas: HTMLCanvasElement, smooth: boolean): void {
     this.texture?.dispose();
     this.texture = new THREE.CanvasTexture(canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.magFilter = THREE.NearestFilter;
-    this.texture.minFilter = THREE.NearestFilter;
-    this.texture.generateMipmaps = false;
+    this.texture.minFilter = smooth ? THREE.LinearMipmapLinearFilter : THREE.NearestFilter;
+    this.texture.generateMipmaps = smooth;
+    if (smooth) this.texture.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
     this.texture.flipY = false; // canvas row 0 (north) ↔ v = 0 ↔ grid y = 0
-    this.rebuild();
-    this.setPreset("se");
   }
 
   /** Call after the grid canvas was redrawn. */

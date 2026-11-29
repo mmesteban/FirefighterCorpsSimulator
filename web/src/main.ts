@@ -46,6 +46,8 @@ const els = {
   contours: $<HTMLInputElement>("contours"),
   contourInterval: $("contour-interval"),
   smoke: $<HTMLInputElement>("smoke"),
+  ascii: $<HTMLInputElement>("ascii"),
+  asciiHint: $("ascii-hint"),
   smokeRow: $("smoke-row"),
 };
 
@@ -161,7 +163,7 @@ async function ensureView(): Promise<TerrainView> {
     wire3dPointer(state.view);
   }
   if (state.grid && state.renderer && state.view.gridId !== state.grid.id) {
-    state.view.setGrid(state.grid, state.renderer.canvas);
+    state.view.setGrid(state.grid, state.renderer.canvas, state.renderer.asciiMode);
     updateContourLabel();
   }
   updateWindsock();
@@ -295,8 +297,10 @@ async function generateGrid() {
     state.grid = grid;
     state.pending.clear();
     state.renderer = new GridRenderer(grid, state.fuels);
+    state.renderer.setAscii(els.ascii.checked);
+    updateAsciiHint();
     showGridOnMap(state.renderer, gridQuad(grid));
-    state.view?.setGrid(grid, state.renderer.canvas);
+    state.view?.setGrid(grid, state.renderer.canvas, state.renderer.asciiMode);
     updateContourLabel();
     els.tab3d.disabled = false;
     els.tab3d.title = "";
@@ -589,6 +593,22 @@ function setLayer(layer: BaseLayer) {
   onLayerChanged();
 }
 
+/** ASCII mode swaps the renderer's canvas: re-attach it to the map and the 3D view. */
+function onAsciiChanged() {
+  updateAsciiHint();
+  const renderer = state.renderer;
+  if (!renderer || !state.grid) return;
+  renderer.setAscii(els.ascii.checked);
+  showGridOnMap(renderer, gridQuad(state.grid));
+  state.view?.setTextureCanvas(renderer.canvas, renderer.asciiMode);
+  redraw(); // paints the new canvas and uploads it to both views
+}
+
+function updateAsciiHint() {
+  const r = state.renderer;
+  els.asciiHint.textContent = els.ascii.checked && r ? `${r.asciiTileSize} px per character` : "";
+}
+
 function onLayerChanged() {
   if (els.layer.value === "moisture" && !state.sim)
     els.hoverInfo.textContent = "Moisture data appears once the simulation is started.";
@@ -603,6 +623,9 @@ function onKeyDown(e: KeyboardEvent) {
   const key = e.key.toLowerCase();
   if (key in LAYER_KEYS) {
     setLayer(LAYER_KEYS[key]);
+  } else if (key === "a") {
+    els.ascii.checked = !els.ascii.checked;
+    onAsciiChanged();
   } else if (key === "c") {
     const i = LAYER_CYCLE.indexOf(els.layer.value as BaseLayer);
     const step = e.shiftKey ? -1 : 1;
@@ -677,6 +700,7 @@ els.exaggeration.addEventListener("input", () => {
 els.projection.addEventListener("change", () => state.view?.setProjection(els.projection.value as Projection));
 els.contours.addEventListener("change", () => state.view?.setContoursVisible(els.contours.checked));
 els.smoke.addEventListener("change", () => state.view?.setSmokeVisible(els.smoke.checked));
+els.ascii.addEventListener("change", onAsciiChanged);
 window.addEventListener("keydown", onKeyDown);
 document.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((b) =>
   b.addEventListener("click", () => state.view?.setPreset(b.dataset.preset as CameraPreset)),

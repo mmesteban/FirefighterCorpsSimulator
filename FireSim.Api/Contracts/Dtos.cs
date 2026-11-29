@@ -59,6 +59,8 @@ namespace FireSim.Api.Contracts
         string Id,
         string DisplayName,
         string Color,
+        /// <summary>Single character the console app draws for this fuel (used by the web's ASCII mode).</summary>
+        string Symbol,
         bool Burnable,
         float FuelLoad,
         /// <summary>Null for fuels that never ignite.</summary>

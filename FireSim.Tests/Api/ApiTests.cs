@@ -59,7 +59,9 @@ namespace FireSim.Tests.Api
             Assert.False(rock.Burnable);
             Assert.Null(rock.IgnitionThreshold);
             Assert.Matches("^#[0-9a-f]{6}$", rock.Color);
+            Assert.Equal("#", rock.Symbol); // the console character, for the web's ASCII mode
             Assert.Contains(fuels!, f => f.Id == "grass" && f.Burnable && f.IgnitionThreshold > 0);
+            Assert.All(fuels!, f => Assert.Equal(1, f.Symbol.Length));
         }
 
         [Fact]

@@ -50,6 +50,8 @@ export interface Fuel {
   id: string;
   displayName: string;
   color: string;
+  /** Console character for this fuel (ASCII mode). */
+  symbol: string;
   burnable: boolean;
   fuelLoad: number;
   ignitionThreshold: number | null;
