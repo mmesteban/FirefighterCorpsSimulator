@@ -1,6 +1,7 @@
 import { FireState, type Fuel, type Grid } from "./api";
 import type { FireFrame } from "./frame";
-import { asciiChar, asciiColor, asciiTileSize, IGNITION_CHAR, IGNITION_COLOR, type AsciiCellInput, type PackedRgb } from "./ascii";
+import { asciiTileSize, type PackedRgb } from "./ascii";
+import { buildGlyphTable, encodeAsciiCells, type GlyphTable } from "./asciiCells";
 
 /**
  * View modes: Vegetation (fuel colours + fire states, the default), Elevation (also with fire
@@ -55,26 +56,31 @@ function heatColor(heat: number): Rgb {
 }
 
 /**
- * Paints a grid for a MapLibre canvas source (and the 3D surface texture): one canvas pixel per
- * cell normally, or, in ASCII mode, a larger canvas with the console app's character per cell.
+ * Paints a grid for a MapLibre canvas source and the 3D surface texture: one canvas pixel per cell.
+ * In ASCII mode it instead encodes the per-cell ASCII table (`asciiCells`, read by the 2D text
+ * overlay and the 3D shader) and paints the zoomed-out pixel preview for the map from it.
  * Static per-grid data (fuel colours, hillshade) is precomputed once in the constructor.
  */
 export class GridRenderer {
-  private readonly cellCanvas: HTMLCanvasElement;
+  /** Per-cell pixels (normal mode); always the 3D view's surface texture. */
+  readonly surfaceCanvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly image: ImageData;
   private readonly fuelRgb: Rgb[];
   private readonly fuelSymbols: string[];
   private readonly fuelPacked: PackedRgb[];
   private readonly shade: Float32Array;
+  /** Character indices for ASCII mode (fuel symbols of this grid included). */
+  readonly glyphs: GlyphTable;
+  private cells: Uint8Array | null = null;
   private asciiPainter: AsciiPainter | null = null;
   private asciiOn = false;
 
   constructor(readonly grid: Grid, fuels: Fuel[]) {
-    this.cellCanvas = document.createElement("canvas");
-    this.cellCanvas.width = grid.width;
-    this.cellCanvas.height = grid.height;
-    this.ctx = this.cellCanvas.getContext("2d")!;
+    this.surfaceCanvas = document.createElement("canvas");
+    this.surfaceCanvas.width = grid.width;
+    this.surfaceCanvas.height = grid.height;
+    this.ctx = this.surfaceCanvas.getContext("2d")!;
     this.image = this.ctx.createImageData(grid.width, grid.height);
 
     const byId = new Map(fuels.map((f) => [f.id.toLowerCase(), f]));
@@ -82,21 +88,22 @@ export class GridRenderer {
     this.fuelRgb = grid.fuelLegend.map((id) => hexToRgb(fuelOf(id)?.color ?? "#ff00ff"));
     this.fuelPacked = this.fuelRgb.map(([r, g, b]) => (r << 16) | (g << 8) | b);
     this.fuelSymbols = grid.fuelLegend.map((id) => fuelOf(id)?.symbol?.charAt(0) || "?");
+    this.glyphs = buildGlyphTable(this.fuelSymbols);
     this.shade = computeHillshade(grid);
   }
 
-  /** The canvas to display: per-cell pixels, or the character canvas in ASCII mode. */
+  /** The canvas for the map's raster layer: per-cell pixels, or the ASCII pixel preview in ASCII mode. */
   get canvas(): HTMLCanvasElement {
-    return this.asciiOn ? this.ascii().canvas : this.cellCanvas;
+    return this.asciiOn ? this.ascii().canvas : this.surfaceCanvas;
   }
 
   get asciiMode(): boolean {
     return this.asciiOn;
   }
 
-  /** Pixels per character in ASCII mode. */
-  get asciiTileSize(): number {
-    return asciiTileSize(this.grid.width, this.grid.height);
+  /** The ASCII table from the last draw in ASCII mode (W × H × 4 bytes), or null. */
+  get asciiCells(): Uint8Array | null {
+    return this.asciiOn ? this.cells : null;
   }
 
   /** Switches ASCII mode; the caller re-attaches `canvas` (a different element) and redraws. */
@@ -152,35 +159,28 @@ export class GridRenderer {
   }
 
   private ascii(): AsciiPainter {
-    this.asciiPainter ??= new AsciiPainter(this.grid.width, this.grid.height, this.asciiTileSize);
+    this.asciiPainter ??= new AsciiPainter(this.grid.width, this.grid.height, asciiTileSize(this.grid.width, this.grid.height));
     return this.asciiPainter;
   }
 
   private drawAscii(frame: FireFrame | null, base: BaseLayer, ignitions: ReadonlySet<number>): void {
+    this.cells = encodeAsciiCells(
+      { grid: this.grid, frame, layer: base, ignitions, fuelSymbols: this.fuelSymbols, fuelColors: this.fuelPacked, glyphs: this.glyphs },
+      this.cells ?? undefined,
+    );
+    const cells = this.cells;
     const painter = this.ascii();
-    const { width, height, fuel, heights, minHeight, maxHeight } = this.grid;
-    // One reused input object: no allocation per cell.
-    const c: AsciiCellInput = { state: FireState.Unburned, heat: 0, moisture: null, height: 0, minHeight, maxHeight, fuelSymbol: "?", fuelColor: 0 };
-    for (let i = 0; i < width * height; i++) {
-      if (ignitions.has(i)) {
-        painter.paint(i, IGNITION_CHAR, IGNITION_COLOR);
-        continue;
-      }
-      c.state = frame ? frame.states[i] : FireState.Unburned;
-      c.heat = frame ? frame.heat[i] : 0;
-      c.moisture = frame ? frame.moisture[i] : null;
-      c.height = heights[i];
-      c.fuelSymbol = this.fuelSymbols[fuel[i]];
-      c.fuelColor = this.fuelPacked[fuel[i]];
-      painter.paint(i, asciiChar(base, c), asciiColor(base, c));
-    }
+    const chars = this.glyphs.chars;
+    for (let i = 0, p = 0; p < cells.length; i++, p += 4)
+      painter.paint(i, chars[cells[p + 3]], (cells[p] << 16) | (cells[p + 1] << 8) | cells[p + 2]);
     painter.flush();
   }
 }
 
 /**
- * Character canvas for ASCII mode: each cell is a tile × tile block with a black background and
- * its glyph in colour, like the console. Only tiles whose character or colour changed are repainted.
+ * Zoomed-out ASCII preview for the 2D map (below ASCII_TEXT_MIN_CELL_PX the text overlay is not
+ * drawn): each cell is a tile × tile block with a black background and its glyph in colour, on a
+ * canvas capped at ASCII_MAX_CANVAS px. Only tiles whose character or colour changed are repainted.
  */
 class AsciiPainter {
   readonly canvas: HTMLCanvasElement;

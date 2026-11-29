@@ -3,6 +3,7 @@ import { compassVectors, type Vec2, type Vec3 } from "./compass";
 import { FireState } from "../api";
 import { buildContours, formatContourLevel, INDEX_EVERY, niceContourInterval, splitAroundGaps } from "./contours";
 import { smokeDrift, smokeSources } from "./smoke";
+import { ATLAS_COLUMNS, ATLAS_GLYPH_SCALE, ATLAS_TILE_PX, atlasLayout, atlasTile, atlasTileUv } from "./glyphAtlas";
 import { buildBlock } from "./terrainMesh";
 import { CALM_DROOP_DEG, FULL_LIFT_KMH, sockDirection, sockDroop } from "./windsock";
 
@@ -194,5 +195,20 @@ describe("smoke", () => {
     expect(smokeDrift(0, 1000)).toBe(0);
     expect(smokeDrift(30, 1000)).toBeGreaterThan(smokeDrift(10, 1000));
     expect(smokeDrift(200, 1000)).toBe(smokeDrift(60, 1000));
+  });
+});
+
+describe("glyph atlas layout", () => {
+  it("lays glyphs out row by row in square tiles", () => {
+    const l = atlasLayout(35);
+    expect([l.columns, l.rows, l.width, l.height]).toEqual([ATLAS_COLUMNS, 3, ATLAS_COLUMNS * ATLAS_TILE_PX, 3 * ATLAS_TILE_PX]);
+    expect(atlasTile(l, 0)).toEqual({ column: 0, row: 0 });
+    expect(atlasTile(l, 17)).toEqual({ column: 1, row: 1 });
+    expect(atlasTileUv(l, 17)).toEqual({ u: 1 / 16, v: 1 / 3, du: 1 / 16, dv: 1 / 3 });
+  });
+
+  it("always has at least one row and leaves padding around glyphs", () => {
+    expect(atlasLayout(0).rows).toBe(1);
+    expect(ATLAS_GLYPH_SCALE).toBeLessThan(1);
   });
 });

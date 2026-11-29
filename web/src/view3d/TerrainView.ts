@@ -4,6 +4,7 @@ import type { CellRef, Grid } from "../api";
 import { createCompass, compassVectors, type Vec2, type Vec3 } from "./compass";
 import { buildContours, niceContourInterval, type ContourLabel } from "./contours";
 import { createSmoke, smokeSources, type Smoke } from "./smoke";
+import { createAsciiSurface, type AsciiSurface } from "./asciiMaterial";
 import { buildBlock, uvToCell, WALL_COLOR, type BlockGeometry } from "./terrainMesh";
 import { createWindsock } from "./windsock";
 
@@ -62,6 +63,10 @@ export class TerrainView {
   private radius = 1;
   private visible = false;
   private frameRequested = false;
+  /** Normal top-surface material (canvas texture); swapped for the ASCII one in ASCII mode. */
+  private surfaceMaterial: THREE.MeshLambertMaterial | null = null;
+  private asciiSurface: AsciiSurface | null = null;
+  private asciiOn = false;
 
   constructor(private readonly container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -105,34 +110,44 @@ export class TerrainView {
     return this.grid?.id ?? null;
   }
 
-  /** Shows a new grid; its canvas (from GridRenderer) becomes the top-surface texture. */
-  setGrid(grid: Grid, canvas: HTMLCanvasElement, smooth = false): void {
+  /** Shows a new grid; its canvas (GridRenderer.surfaceCanvas) becomes the top-surface texture. */
+  setGrid(grid: Grid, canvas: HTMLCanvasElement): void {
     this.grid = grid;
-    this.makeTexture(canvas, smooth);
+    this.texture?.dispose();
+    this.texture = new THREE.CanvasTexture(canvas);
+    this.texture.colorSpace = THREE.SRGBColorSpace;
+    this.texture.magFilter = THREE.NearestFilter;
+    this.texture.minFilter = THREE.NearestFilter;
+    this.texture.generateMipmaps = false;
+    this.texture.flipY = false; // canvas row 0 (north) ↔ v = 0 ↔ grid y = 0
     this.rebuild();
     this.setPreset("se");
   }
 
   /**
-   * Swaps the surface canvas (e.g. for the ASCII-mode character canvas) without rebuilding the
-   * block or moving the camera. `smooth` = mipmapped minification, for text that is drawn small.
+   * ASCII mode: the top surface draws characters in the shader (asciiMaterial.ts) instead of the
+   * canvas texture. Swaps materials only: no rebuild, the camera stays where it is.
    */
-  setTextureCanvas(canvas: HTMLCanvasElement, smooth: boolean): void {
-    if (!this.grid) return;
-    this.makeTexture(canvas, smooth);
-    if (this.topMesh) (this.topMesh.material as THREE.MeshLambertMaterial).map = this.texture;
+  setAscii(on: boolean): void {
+    if (on === this.asciiOn) return;
+    this.asciiOn = on;
+    if (on) this.asciiSurface ??= createAsciiSurface(this.renderer);
+    this.applyTopMaterial();
     this.requestRender();
   }
 
-  private makeTexture(canvas: HTMLCanvasElement, smooth: boolean): void {
-    this.texture?.dispose();
-    this.texture = new THREE.CanvasTexture(canvas);
-    this.texture.colorSpace = THREE.SRGBColorSpace;
-    this.texture.magFilter = THREE.NearestFilter;
-    this.texture.minFilter = smooth ? THREE.LinearMipmapLinearFilter : THREE.NearestFilter;
-    this.texture.generateMipmaps = smooth;
-    if (smooth) this.texture.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-    this.texture.flipY = false; // canvas row 0 (north) ↔ v = 0 ↔ grid y = 0
+  /** New per-cell ASCII table (asciiCells.ts) and its characters; re-uploads the cell texture only. */
+  setAsciiCells(cells: Uint8Array, chars: readonly string[]): void {
+    if (!this.grid) return;
+    this.asciiSurface ??= createAsciiSurface(this.renderer);
+    this.asciiSurface.setChars(chars);
+    this.asciiSurface.setCells(cells, this.grid.width, this.grid.height);
+    this.requestRender();
+  }
+
+  private applyTopMaterial(): void {
+    if (!this.topMesh || !this.surfaceMaterial) return;
+    this.topMesh.material = this.asciiOn && this.asciiSurface ? this.asciiSurface.material : this.surfaceMaterial;
   }
 
   /** Call after the grid canvas was redrawn. */
@@ -263,6 +278,7 @@ export class TerrainView {
     this.controls.dispose();
     this.clearBlock();
     this.labelPlane.dispose();
+    this.asciiSurface?.dispose();
     this.texture?.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
@@ -290,8 +306,9 @@ export class TerrainView {
     top.setIndex(new THREE.BufferAttribute(g.top.indices, 1));
     top.computeVertexNormals();
     // Polygon offset pushes the surface slightly back so contour lines drawn on it never z-fight.
-    const topMaterial = new THREE.MeshLambertMaterial({ map: this.texture, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
-    this.topMesh = new THREE.Mesh(top, topMaterial);
+    this.surfaceMaterial = new THREE.MeshLambertMaterial({ map: this.texture, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    this.topMesh = new THREE.Mesh(top, this.surfaceMaterial);
+    this.applyTopMaterial();
 
     const sides = new THREE.BufferGeometry();
     sides.setAttribute("position", new THREE.BufferAttribute(g.sides.positions, 3));
@@ -452,12 +469,15 @@ export class TerrainView {
       this.smoke.dispose();
       this.smoke = null;
     }
+    // The ASCII material outlives the block (disposed in dispose()); put the surface one back so it is freed.
+    if (this.topMesh && this.surfaceMaterial) this.topMesh.material = this.surfaceMaterial;
     for (const child of [...this.block.children]) {
       if (child === this.contourGroup) continue;
       this.block.remove(child);
       disposeObject(child);
     }
     this.topMesh = null;
+    this.surfaceMaterial = null;
   }
 
   private updateCameraClipping(): void {

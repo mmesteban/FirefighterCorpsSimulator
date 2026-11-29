@@ -95,6 +95,8 @@ footer p { margin: 0 0 4px; }
 /* ---------- Viewport: Map | 3D tabs ---------- */
 #viewport { flex: 1; height: 100%; position: relative; min-width: 0; }
 #map, #view3d { position: absolute; inset: 0; }
+/* ASCII text above the map canvas, below the controls; clicks and hover go through to the map. */
+.ascii-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #view3d canvas { display: block; cursor: grab; }
 #view3d canvas:active { cursor: grabbing; }
 [hidden] { display: none !important; }

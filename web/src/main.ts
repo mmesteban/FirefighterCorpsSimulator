@@ -7,6 +7,7 @@ import { BASEMAP_LAYERS, basemapStyle, type Basemap } from "./basemap";
 import { FireFrame } from "./frame";
 import { cellAt, checkGridRequest, gridQuad, previewQuad, type Quad } from "./geo";
 import { GridRenderer, type BaseLayer } from "./render";
+import { AsciiOverlay, ASCII_TEXT_MIN_CELL_PX } from "./asciiOverlay";
 import type { CameraPreset, Projection, TerrainView } from "./view3d/TerrainView";
 
 // ---------- DOM helpers ----------
@@ -119,6 +120,20 @@ map.on("load", () => {
   updatePreview();
 });
 
+// ASCII mode text on the 2D map. While it draws text it covers the grid, so the raster layer
+// underneath (the zoomed-out pixel preview) is hidden; it shows again below the size threshold.
+const asciiOverlay = new AsciiOverlay(map, () => updateGridLayerOpacity());
+
+/** Raster layer opacity: the slider value, or 0 while the ASCII text overlay covers it. */
+function gridLayerOpacity(): number {
+  return asciiOverlay.textVisible ? 0 : Number(els.opacity.value);
+}
+
+function updateGridLayerOpacity() {
+  if (map.getLayer("grid")) map.setPaintProperty("grid", "raster-opacity", gridLayerOpacity());
+  asciiOverlay.setOpacity(Number(els.opacity.value));
+}
+
 function showGridOnMap(renderer: GridRenderer, quad: Quad) {
   if (map.getLayer("grid")) map.removeLayer("grid");
   if (map.getSource("grid")) map.removeSource("grid");
@@ -128,14 +143,14 @@ function showGridOnMap(renderer: GridRenderer, quad: Quad) {
       id: "grid",
       type: "raster",
       source: "grid",
-      paint: { "raster-opacity": Number(els.opacity.value), "raster-resampling": "nearest", "raster-fade-duration": 0 },
+      paint: { "raster-opacity": gridLayerOpacity(), "raster-resampling": "nearest", "raster-fade-duration": 0 },
     },
     "preview-fill",
   );
 }
 
 function redraw() {
-  if (!state.renderer) return;
+  if (!state.renderer || !state.grid) return;
   // The 3D view is lit, so baked-in hillshade would shade the relief twice.
   const hillshade = els.hillshade.checked && state.activeView === "map";
   state.renderer.draw(state.sim?.frame ?? null, els.layer.value as BaseLayer, hillshade, state.pending);
@@ -145,6 +160,15 @@ function redraw() {
     source.play();
     source.pause();
   }
+
+  // ASCII mode: the same per-cell table feeds the 2D text overlay and the 3D shader.
+  const cells = state.renderer.asciiCells;
+  const chars = state.renderer.glyphs.chars;
+  const grid = state.grid;
+  asciiOverlay.setData(cells ? { quad: gridQuad(grid), width: grid.width, height: grid.height, cells, chars } : null);
+  asciiOverlay.setEnabled(!!cells && state.activeView === "map");
+  if (cells) state.view?.setAsciiCells(cells, chars);
+
   state.view?.setFire(state.sim?.frame.states ?? null);
   state.view?.textureChanged();
 }
@@ -163,9 +187,10 @@ async function ensureView(): Promise<TerrainView> {
     wire3dPointer(state.view);
   }
   if (state.grid && state.renderer && state.view.gridId !== state.grid.id) {
-    state.view.setGrid(state.grid, state.renderer.canvas, state.renderer.asciiMode);
+    state.view.setGrid(state.grid, state.renderer.surfaceCanvas);
     updateContourLabel();
   }
+  state.view.setAscii(state.renderer?.asciiMode ?? false);
   updateWindsock();
   return state.view;
 }
@@ -300,7 +325,7 @@ async function generateGrid() {
     state.renderer.setAscii(els.ascii.checked);
     updateAsciiHint();
     showGridOnMap(state.renderer, gridQuad(grid));
-    state.view?.setGrid(grid, state.renderer.canvas, state.renderer.asciiMode);
+    state.view?.setGrid(grid, state.renderer.surfaceCanvas);
     updateContourLabel();
     els.tab3d.disabled = false;
     els.tab3d.title = "";
@@ -593,20 +618,22 @@ function setLayer(layer: BaseLayer) {
   onLayerChanged();
 }
 
-/** ASCII mode swaps the renderer's canvas: re-attach it to the map and the 3D view. */
+/**
+ * ASCII mode: the map's raster layer switches to the pixel preview canvas (shown when zoomed out),
+ * the text overlay takes over when zoomed in, and the 3D surface swaps to its shader material.
+ */
 function onAsciiChanged() {
   updateAsciiHint();
   const renderer = state.renderer;
   if (!renderer || !state.grid) return;
   renderer.setAscii(els.ascii.checked);
   showGridOnMap(renderer, gridQuad(state.grid));
-  state.view?.setTextureCanvas(renderer.canvas, renderer.asciiMode);
-  redraw(); // paints the new canvas and uploads it to both views
+  state.view?.setAscii(renderer.asciiMode);
+  redraw(); // paints the new canvas / ASCII table and hands it to both views
 }
 
 function updateAsciiHint() {
-  const r = state.renderer;
-  els.asciiHint.textContent = els.ascii.checked && r ? `${r.asciiTileSize} px per character` : "";
+  els.asciiHint.textContent = els.ascii.checked ? `text from ${ASCII_TEXT_MIN_CELL_PX} px cells; zoomed out shows a pixel preview` : "";
 }
 
 function onLayerChanged() {
@@ -683,7 +710,7 @@ els.play.addEventListener("click", () => {
 els.layer.addEventListener("change", onLayerChanged);
 els.hillshade.addEventListener("change", redraw);
 els.opacity.addEventListener("input", () => {
-  if (map.getLayer("grid")) map.setPaintProperty("grid", "raster-opacity", Number(els.opacity.value));
+  updateGridLayerOpacity();
 });
 els.basemap.addEventListener("change", () => {
   for (const id of BASEMAP_LAYERS)
