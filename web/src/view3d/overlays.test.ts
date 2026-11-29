@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { compassVectors, type Vec2, type Vec3 } from "./compass";
-import { buildContours, INDEX_EVERY, niceContourInterval } from "./contours";
+import { FireState } from "../api";
+import { buildContours, formatContourLevel, INDEX_EVERY, niceContourInterval, splitAroundGaps } from "./contours";
+import { smokeDrift, smokeSources } from "./smoke";
 import { buildBlock } from "./terrainMesh";
 import { CALM_DROOP_DEG, FULL_LIFT_KMH, sockDirection, sockDroop } from "./windsock";
 
@@ -101,5 +103,96 @@ describe("compass vectors", () => {
 
   it("returns null when everything projects onto one point", () => {
     expect(compassVectors(() => [5, 5], [0, 0, 0], 1)).toBeNull();
+  });
+});
+
+describe("contour labels", () => {
+  const labelled = (interval: number) => {
+    const { block } = ramp(60, 30, 10); // 100–690 m, rising eastward, 600 m × 300 m
+    return buildContours({ ...block.top, minHeight: 100, exaggeration: 2, interval, labels: { spacing: 150, textHeight: 8 } });
+  };
+
+  it("labels index levels with whole metres and the unit", () => {
+    const c = labelled(20);
+    expect(c.labels.length).toBeGreaterThan(0);
+    for (const l of c.labels) {
+      expect(l.level % (20 * INDEX_EVERY)).toBe(0);
+      expect(l.text).toBe(`${l.level} m`);
+      expect(l.y).toBeCloseTo((l.level - 100) * 2, 4); // sits on its line
+    }
+    expect(formatContourLevel(1250.0000001)).toBe("1250 m");
+  });
+
+  it("reads along the line with its top facing uphill", () => {
+    for (const l of labelled(20).labels) {
+      // North–south contours on an east-facing slope: uphill is +x, text runs along z.
+      expect(l.ux).toBeCloseTo(1, 4);
+      expect(Math.abs(l.tz)).toBeCloseTo(1, 4);
+      expect(l.slope).toBeCloseTo(1, 4); // 10 m per 10 m cell
+    }
+  });
+
+  it("breaks the line under each label", () => {
+    const c = labelled(20);
+    const segs = c.index;
+    for (const l of c.labels) {
+      for (let i = 0; i < segs.length; i += 6) {
+        if (Math.abs(segs[i + 1] - l.y) > 1e-3) continue; // other level
+        // Distance from the label centre to the segment (both on the same straight line here).
+        const z0 = segs[i + 2], z1 = segs[i + 5];
+        const lo = Math.min(z0, z1), hi = Math.max(z0, z1);
+        const gap = l.z < lo ? lo - l.z : l.z > hi ? l.z - hi : 0;
+        if (Math.abs(segs[i] - l.x) < 1e-3) expect(gap).toBeGreaterThanOrEqual(l.length / 2 - 1e-3);
+      }
+    }
+  });
+
+  it("labels every level when the relief has no index level", () => {
+    const { block } = ramp(60, 30, 0.15); // 100–108.85 m: with a 2 m interval no level is a multiple of 10
+    const c = buildContours({ ...block.top, minHeight: 100, exaggeration: 1, interval: 2, labels: { spacing: 150, textHeight: 8 } });
+    expect(new Set(c.labels.map((l) => l.level))).toEqual(new Set([102, 104, 106, 108]));
+  });
+
+  it("chains a level into one polyline per contour", () => {
+    const { block } = ramp(20, 10, 10);
+    const lines = buildContours({ ...block.top, minHeight: 100, exaggeration: 1, interval: 50, labels: { spacing: 1000, textHeight: 1 } });
+    const raw = buildContours({ ...block.top, minHeight: 100, exaggeration: 1, interval: 50 });
+    // With labels the polyline is only cut at the labels, so total length is the raw length minus the gaps.
+    const length = (s: Float32Array) => {
+      let t = 0;
+      for (let i = 0; i < s.length; i += 6) t += Math.hypot(s[i + 3] - s[i], s[i + 5] - s[i + 2]);
+      return t;
+    };
+    const all = (c: typeof raw) => length(c.normal) + length(c.index);
+    const gaps = lines.labels.reduce((t, l) => t + l.length, 0);
+    expect(all(lines)).toBeCloseTo(all(raw) - gaps, 2);
+  });
+});
+
+describe("splitAroundGaps", () => {
+  it("removes the arc-length intervals", () => {
+    const parts = splitAroundGaps([0, 0, 10, 0, 20, 0], [[5, 12]]);
+    expect(parts).toEqual([[0, 0, 5, 0], [12, 0, 20, 0]]);
+  });
+});
+
+describe("smoke", () => {
+  it("rises from burning cells only", () => {
+    const states = [FireState.Unburned, FireState.Burning, FireState.Heating, FireState.Burning, FireState.Burned, FireState.Cooling];
+    expect(smokeSources(states)).toEqual([1, 3]);
+  });
+
+  it("subsamples large fronts evenly", () => {
+    const states = new Array(1000).fill(FireState.Burning);
+    const s = smokeSources(states, 100);
+    expect(s.length).toBe(100);
+    expect(s[0]).toBe(0);
+    expect(s[50]).toBe(500);
+  });
+
+  it("drifts more with wind, capped", () => {
+    expect(smokeDrift(0, 1000)).toBe(0);
+    expect(smokeDrift(30, 1000)).toBeGreaterThan(smokeDrift(10, 1000));
+    expect(smokeDrift(200, 1000)).toBe(smokeDrift(60, 1000));
   });
 });

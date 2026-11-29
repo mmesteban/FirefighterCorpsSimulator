@@ -2,10 +2,13 @@ import { FireState, type Fuel, type Grid } from "./api";
 import type { FireFrame } from "./frame";
 
 /**
- * View modes, matching the console app's OverlayMode: Fire (vegetation + fire states), Vegetation
- * (fuel only), Elevation, Moisture and Heat. Fire states are drawn on the Fire layer only.
+ * View modes: Vegetation (fuel colours + fire states, the default), Elevation (also with fire
+ * states), Moisture and Heat. The console's separate Fire and Vegetation overlays are merged here.
  */
-export type BaseLayer = "fire" | "vegetation" | "height" | "moisture" | "heat";
+export type BaseLayer = "vegetation" | "height" | "moisture" | "heat";
+
+/** Layers that show the fire states (burning, burned, heating, cooling) on top of their colours. */
+export const FIRE_LAYERS: ReadonlySet<BaseLayer> = new Set<BaseLayer>(["vegetation", "height"]);
 
 type Rgb = [number, number, number];
 
@@ -94,7 +97,7 @@ export class GridRenderer {
         c = [c[0] * s, c[1] * s, c[2] * s];
       }
 
-      if (base === "fire") switch (state) {
+      if (FIRE_LAYERS.has(base)) switch (state) {
         case FireState.Burning:
           c = mix(FLAME_LOW, FLAME_HIGH, heat / (IGNITION_HEAT * 1.5));
           break;

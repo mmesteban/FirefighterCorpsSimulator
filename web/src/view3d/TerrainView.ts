@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { CellRef, Grid } from "../api";
 import { createCompass, compassVectors, type Vec2, type Vec3 } from "./compass";
-import { buildContours, niceContourInterval } from "./contours";
+import { buildContours, niceContourInterval, type ContourLabel } from "./contours";
+import { createSmoke, smokeSources, type Smoke } from "./smoke";
 import { buildBlock, uvToCell, WALL_COLOR, type BlockGeometry } from "./terrainMesh";
 import { createWindsock } from "./windsock";
 
@@ -12,6 +13,8 @@ export type CameraPreset = "se" | "sw" | "ne" | "nw" | "top";
 /** Isometric elevation angle: atan(1/√2) ≈ 35.26°. */
 const ISO_ELEVATION = Math.atan(1 / Math.SQRT2);
 const PERSPECTIVE_FOV = 35;
+/** Label canvas height in ems of the font (room for ascenders and descenders). */
+const LABEL_CANVAS_EM = 1.3;
 
 /** Camera azimuth measured from south (+z) toward east (+x). */
 const PRESETS: Record<CameraPreset, { azimuth: number; elevation: number }> = {
@@ -42,6 +45,14 @@ export class TerrainView {
   private windsock: ReturnType<typeof createWindsock> | null = null;
   private wind = { fromDeg: 0, speedKmh: 0 };
   private interval = 0;
+  /** One material (and text texture) per label text, shared by all labels of that level. */
+  private readonly labelMaterials = new Map<string, THREE.MeshBasicMaterial>();
+  private readonly labelPlane = new THREE.PlaneGeometry(1, 1);
+  private smoke: Smoke | null = null;
+  private smokeVisible = true;
+  private smokeRunning = false;
+  private fireStates: ArrayLike<number> | null = null;
+  private lastFrameTime = 0;
 
   private grid: Grid | null = null;
   private texture: THREE.CanvasTexture | null = null;
@@ -125,6 +136,26 @@ export class TerrainView {
   setWind(windFromDegrees: number, windSpeedKmh: number): void {
     this.wind = { fromDeg: windFromDegrees, speedKmh: windSpeedKmh };
     this.windsock?.setWind(windFromDegrees, windSpeedKmh);
+    this.smoke?.setWind(windFromDegrees, windSpeedKmh);
+    this.requestRender();
+  }
+
+  /** Fire states per cell (or null without a simulation); burning cells emit smoke. */
+  setFire(states: ArrayLike<number> | null): void {
+    this.fireStates = states;
+    this.updateSmokeSources();
+  }
+
+  setSmokeVisible(visible: boolean): void {
+    this.smokeVisible = visible;
+    if (this.smoke) this.smoke.points.visible = visible;
+    this.requestRender();
+  }
+
+  /** While false (simulation paused) the smoke stays where it is and the render loop stops. */
+  setSmokeRunning(running: boolean): void {
+    if (running === this.smokeRunning) return;
+    this.smokeRunning = running;
     this.requestRender();
   }
 
@@ -215,6 +246,7 @@ export class TerrainView {
     this.resizeObserver.disconnect();
     this.controls.dispose();
     this.clearBlock();
+    this.labelPlane.dispose();
     this.texture?.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
@@ -258,6 +290,7 @@ export class TerrainView {
     this.block.add(this.topMesh, sideMesh, outline);
     this.buildContours(g, grid);
     this.buildWindsock(g, grid);
+    this.buildSmoke(g);
     // Centre the block horizontally on the origin; the orbit target sits at its mid-height.
     this.block.position.set(-g.size.x / 2, 0, -g.size.z / 2);
 
@@ -274,6 +307,8 @@ export class TerrainView {
 
   private buildContours(g: BlockGeometry, grid: Grid): void {
     this.interval = niceContourInterval(grid.maxHeight - grid.minHeight);
+    const size = Math.max(g.size.x, g.size.z);
+    const textHeight = 0.009 * size;
     const lines = buildContours({
       positions: g.top.positions,
       heights: g.top.heights,
@@ -281,6 +316,7 @@ export class TerrainView {
       minHeight: grid.minHeight,
       exaggeration: this.exaggeration,
       interval: this.interval,
+      labels: { spacing: 0.25 * size, textHeight },
     });
     const add = (segments: Float32Array, opacity: number) => {
       if (segments.length === 0) return;
@@ -290,6 +326,79 @@ export class TerrainView {
     };
     add(lines.normal, 0.35);
     add(lines.index, 0.75);
+    for (const label of lines.labels) this.contourGroup.add(this.labelMesh(label, textHeight));
+  }
+
+  /** A flat text label lying on the surface in the gap of its contour line, top facing uphill. */
+  private labelMesh(label: ContourLabel, textHeight: number): THREE.Mesh {
+    const material = this.labelMaterial(label.text);
+    const aspect = material.userData.aspect as number;
+    const mesh = new THREE.Mesh(this.labelPlane, material);
+    const along = new THREE.Vector3(label.tx, 0, label.tz);
+    const uphill = new THREE.Vector3(label.ux, label.slope * this.exaggeration, label.uz).normalize();
+    const normal = new THREE.Vector3().crossVectors(along, uphill).normalize();
+    mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(along, uphill, normal));
+    // Lift it a little off the surface (the relief is not flat under the whole label).
+    mesh.position.set(label.x, label.y, label.z).addScaledVector(normal, textHeight * 0.25);
+    const h = textHeight * LABEL_CANVAS_EM;
+    mesh.scale.set(Math.min(h * aspect, label.length), h, 1);
+    mesh.renderOrder = 5;
+    return mesh;
+  }
+
+  private labelMaterial(text: string): THREE.MeshBasicMaterial {
+    const cached = this.labelMaterials.get(text);
+    if (cached) return cached;
+    const fontPx = 64;
+    const font = `600 ${fontPx}px system-ui, "Segoe UI", sans-serif`;
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d")!;
+    ctx.font = font;
+    canvas.width = Math.ceil(ctx.measureText(text).width + fontPx * 0.4);
+    canvas.height = Math.ceil(fontPx * LABEL_CANVAS_EM);
+    ctx.font = font; // resizing the canvas resets the context state
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#1a140e";
+    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    const material = new THREE.MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    material.userData.aspect = canvas.width / canvas.height;
+    this.labelMaterials.set(text, material);
+    return material;
+  }
+
+  private buildSmoke(g: BlockGeometry): void {
+    this.smoke = createSmoke(Math.max(g.size.x, g.size.z));
+    this.smoke.setWind(this.wind.fromDeg, this.wind.speedKmh);
+    this.smoke.setViewportHeight(this.renderer.domElement.height);
+    this.smoke.points.visible = this.smokeVisible;
+    this.block.add(this.smoke.points);
+    this.updateSmokeSources();
+  }
+
+  /** Surface points of the burning cells (subsampled) become smoke sources. */
+  private updateSmokeSources(): void {
+    if (!this.smoke || !this.grid) return;
+    const { width, cellSizeMeters: d, heights, minHeight } = this.grid;
+    const cells = this.fireStates ? smokeSources(this.fireStates) : [];
+    const positions = new Float32Array(cells.length * 3);
+    cells.forEach((i, k) => {
+      positions.set([((i % width) + 0.5) * d, (heights[i] - minHeight) * this.exaggeration, (Math.floor(i / width) + 0.5) * d], k * 3);
+    });
+    this.smoke.setSources(positions);
+    if (cells.length > 0) this.requestRender(); // starts the animation loop
   }
 
   private buildWindsock(g: BlockGeometry, grid: Grid): void {
@@ -310,12 +419,22 @@ export class TerrainView {
     };
     for (const child of [...this.contourGroup.children]) {
       this.contourGroup.remove(child);
-      disposeObject(child);
+      if (child instanceof THREE.LineSegments) disposeObject(child); // labels share labelPlane and labelMaterials
     }
+    for (const material of this.labelMaterials.values()) {
+      material.map?.dispose();
+      material.dispose();
+    }
+    this.labelMaterials.clear();
     if (this.windsock) {
       this.block.remove(this.windsock.group);
       this.windsock.dispose();
       this.windsock = null;
+    }
+    if (this.smoke) {
+      this.block.remove(this.smoke.points);
+      this.smoke.dispose();
+      this.smoke = null;
     }
     for (const child of [...this.block.children]) {
       if (child === this.contourGroup) continue;
@@ -352,18 +471,25 @@ export class TerrainView {
 
     this.perspective.aspect = aspect;
     this.perspective.updateProjectionMatrix();
+    this.smoke?.setViewportHeight(this.renderer.domElement.height);
     this.requestRender();
   }
 
   private requestRender(): void {
     if (this.frameRequested || !this.visible) return;
     this.frameRequested = true;
-    requestAnimationFrame(() => {
+    requestAnimationFrame((now) => {
       this.frameRequested = false;
       if (!this.visible) return;
+      // Smoke needs a continuous loop while it is on screen and the simulation runs; everything
+      // else renders on demand. Paused, the particles stay frozen where they are.
+      const dt = this.lastFrameTime ? Math.min(0.1, (now - this.lastFrameTime) / 1000) : 0;
+      const animating = !!this.smoke && this.smokeVisible && this.smokeRunning && this.smoke.update(dt);
+      this.lastFrameTime = animating ? now : 0;
       this.controls.update(); // advances damping; emits "change" (→ next frame) while still moving
       this.renderer.render(this.scene, this.camera);
       this.updateCompass();
+      if (animating) this.requestRender();
     });
   }
 

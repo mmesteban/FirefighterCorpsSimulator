@@ -45,6 +45,8 @@ const els = {
   projection: $<HTMLSelectElement>("projection"),
   contours: $<HTMLInputElement>("contours"),
   contourInterval: $("contour-interval"),
+  smoke: $<HTMLInputElement>("smoke"),
+  smokeRow: $("smoke-row"),
 };
 
 function setStatus(el: HTMLElement, text: string, kind: "" | "ok" | "error" = "") {
@@ -141,6 +143,7 @@ function redraw() {
     source.play();
     source.pause();
   }
+  state.view?.setFire(state.sim?.frame.states ?? null);
   state.view?.textureChanged();
 }
 
@@ -153,6 +156,8 @@ async function ensureView(): Promise<TerrainView> {
     state.view = new TerrainView(els.view3dContainer);
     state.view.setExaggeration(Number(els.exaggeration.value));
     state.view.setContoursVisible(els.contours.checked);
+    state.view.setSmokeVisible(els.smoke.checked);
+    state.view.setSmokeRunning(state.playing);
     wire3dPointer(state.view);
   }
   if (state.grid && state.renderer && state.view.gridId !== state.grid.id) {
@@ -173,6 +178,7 @@ async function switchView(view: ActiveView) {
   els.mapContainer.hidden = view !== "map";
   els.view3dContainer.hidden = view !== "3d";
   els.view3dControls.hidden = view !== "3d";
+  els.smokeRow.hidden = view !== "3d";
 
   if (view === "3d") {
     try {
@@ -371,6 +377,7 @@ function setClickMode(mode: ClickMode) {
 
 function updateFireControls() {
   const hasSim = state.sim !== null;
+  state.view?.setSmokeRunning(state.playing); // smoke freezes while the simulation is paused
   els.start.disabled = !state.grid || hasSim || state.pending.size === 0 || state.busy;
   els.play.disabled = !hasSim;
   els.step.disabled = !hasSim || state.playing || state.busy;
@@ -569,9 +576,12 @@ function updateContourLabel() {
 
 // ---------- Keyboard shortcuts (same keys as the console app) ----------
 
-/** Cycle order shared with the console's ConsoleRenderer.CycleOrder. */
-const LAYER_CYCLE: BaseLayer[] = ["fire", "vegetation", "height", "moisture", "heat"];
-const LAYER_KEYS: Record<string, BaseLayer> = { f: "fire", v: "vegetation", h: "height", m: "moisture", t: "heat" };
+/**
+ * Cycle order: the console's ConsoleRenderer.CycleOrder with Fire and Vegetation merged into one
+ * Vegetation view (F stays as an alias of V, as in the console).
+ */
+const LAYER_CYCLE: BaseLayer[] = ["vegetation", "height", "moisture", "heat"];
+const LAYER_KEYS: Record<string, BaseLayer> = { v: "vegetation", f: "vegetation", h: "height", m: "moisture", t: "heat" };
 
 function setLayer(layer: BaseLayer) {
   if (els.layer.value === layer) return;
@@ -666,6 +676,7 @@ els.exaggeration.addEventListener("input", () => {
 });
 els.projection.addEventListener("change", () => state.view?.setProjection(els.projection.value as Projection));
 els.contours.addEventListener("change", () => state.view?.setContoursVisible(els.contours.checked));
+els.smoke.addEventListener("change", () => state.view?.setSmokeVisible(els.smoke.checked));
 window.addEventListener("keydown", onKeyDown);
 document.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((b) =>
   b.addEventListener("click", () => state.view?.setPreset(b.dataset.preset as CameraPreset)),
