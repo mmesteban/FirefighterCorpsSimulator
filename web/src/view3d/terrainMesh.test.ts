@@ -96,13 +96,22 @@ describe("buildBlock", () => {
     }
   });
 
-  it("colours walls in strata bands that darken with depth", () => {
-    const { positions: p, colors: c } = block.sides;
-    // First wall column: surface (topsoil) is darker than subsoil; bedrock bottom is darker than its top.
-    const lum = (v: number) => c[v * 3] + c[v * 3 + 1] + c[v * 3 + 2];
-    expect(lum(0)).toBeLessThan(lum(2));
-    expect(lum(5)).toBeLessThan(lum(4));
-    expect(p[5 * 3 + 1]).toBeCloseTo(-block.baseDepth);
+  it("puts every wall vertex either on the surface profile or on the base", () => {
+    const { positions: p } = block.sides;
+    for (let v = 0; v < p.length / 3; v++) {
+      const [x, y, z] = [p[v * 3], p[v * 3 + 1], p[v * 3 + 2]];
+      if (Math.abs(y + block.baseDepth) < 1e-6) continue; // base
+      // Surface vertex: x = 100 + 10·cellX heights → (corner height − 100) · 2, corners average neighbours.
+      const onEdge = x === 0 || z === 0 || Math.abs(x - block.size.x) < 1e-6 || Math.abs(z - block.size.z) < 1e-6;
+      expect(onEdge).toBe(true);
+      expect(y).toBeGreaterThanOrEqual(0);
+      expect(y).toBeLessThanOrEqual(block.size.top + 1e-6);
+    }
+  });
+
+  it("exposes the sampled terrain heights in metres", () => {
+    expect(block.top.heights.length).toBe(block.top.columns * block.top.rows);
+    expect(block.top.heights[0]).toBeCloseTo(100);
   });
 
   it("base depth scales with extent and relief", () => {

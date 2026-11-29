@@ -89,6 +89,7 @@
             </select>
           </label>
         </div>
+        <p class="hint keys">Keys: <kbd>F</kbd> Fire · <kbd>V</kbd> Vegetation · <kbd>H</kbd> Elevation · <kbd>M</kbd> Moisture · <kbd>T</kbd> Heat · <kbd>C</kbd> / <kbd>⇧C</kbd> cycle · <kbd>Space</kbd> play/pause · <kbd>→</kbd> step</p>
         <div class="row">
           <label class="radio"><input id="hillshade" type="checkbox" checked /> Hillshade</label>
           <label>Opacity <input id="opacity" type="range" min="0" max="1" step="0.05" value="0.85" /></label>
@@ -104,6 +105,10 @@
                 <option value="perspective">Perspective</option>
               </select>
             </label>
+          </div>
+          <div class="row">
+            <label class="radio"><input id="contours" type="checkbox" checked /> Contours</label>
+            <span class="hint" id="contour-interval"></span>
           </div>
           <div class="row presets">
             <button data-preset="nw" title="Isometric from the north-west">NW</button>

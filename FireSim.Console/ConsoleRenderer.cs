@@ -20,6 +20,28 @@ namespace FireSim.ConsoleUI
 
     public static class ConsoleRenderer
     {
+        /// <summary>
+        /// Order the [C] key cycles through. The web app uses the same order
+        /// (Fire, Vegetation, Elevation, Moisture, Heat) for its C / Shift+C shortcut.
+        /// </summary>
+        public static readonly OverlayMode[] CycleOrder =
+        {
+            OverlayMode.Fire,
+            OverlayMode.Vegetation,
+            OverlayMode.Height,
+            OverlayMode.Moisture,
+            OverlayMode.Heatmap,
+        };
+
+        /// <summary>Next (step = 1) or previous (step = -1) overlay in <see cref="CycleOrder"/>, wrapping around.</summary>
+        public static OverlayMode Cycle(OverlayMode current, int step)
+        {
+            int i = Array.IndexOf(CycleOrder, current);
+            if (i < 0) i = 0;
+            int n = CycleOrder.Length;
+            return CycleOrder[((i + step) % n + n) % n];
+        }
+
         private readonly struct RgbColor
         {
             public readonly byte R, G, B;
@@ -113,7 +135,7 @@ namespace FireSim.ConsoleUI
             if (setupSummary is not null)
                 AppendColoredLine(frame, $"Setup:   {setupSummary}", CyanColor);
             AppendColoredLine(frame, "", CyanColor);
-            AppendColoredLine(frame, "[F] Fire  [H] Height  [M] Moisture  [V] Vegetation  [T] Heat  [SPACE] Pause  [→] Step", CyanColor);
+            AppendColoredLine(frame, "[F] Fire  [V] Vegetation  [H] Height  [M] Moisture  [T] Heat  [C] Cycle (Shift+C back)  [SPACE] Pause  [→] Step", CyanColor);
             AppendColoredLine(frame, "-------------------------------------------------------------------------", CyanColor);
             AppendColoredLine(frame, "", CyanColor);
 

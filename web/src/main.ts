@@ -43,6 +43,8 @@ const els = {
   exaggeration: $<HTMLInputElement>("exaggeration"),
   exaggerationValue: $("exaggeration-value"),
   projection: $<HTMLSelectElement>("projection"),
+  contours: $<HTMLInputElement>("contours"),
+  contourInterval: $("contour-interval"),
 };
 
 function setStatus(el: HTMLElement, text: string, kind: "" | "ok" | "error" = "") {
@@ -67,7 +69,7 @@ const state = {
   center: { latitude: 40.75, longitude: -4.03 } as GeoPoint,
   grid: null as Grid | null,
   renderer: null as GridRenderer | null,
-  sim: null as { id: string; frame: FireFrame } | null,
+  sim: null as { id: string; frame: FireFrame; weather: Weather } | null,
   pending: new Set<number>(),
   playing: false,
   busy: false,
@@ -85,8 +87,16 @@ const map = new maplibregl.Map({
   center: [state.center.longitude, state.center.latitude],
   zoom: 11,
   attributionControl: { compact: false },
+  // Keep the 2D map strictly planar and north-up: no tilt, no rotation (the 3D tab is for that).
+  // The disabled handlers block every rotate/tilt gesture (mouse, touch, keyboard); maxPitch is a backstop.
+  maxPitch: 0,
+  pitchWithRotate: false,
+  dragRotate: false,
+  touchPitch: false,
 });
-map.addControl(new maplibregl.NavigationControl(), "top-right");
+map.touchZoomRotate.disableRotation();
+map.keyboard.disableRotation();
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
 map.doubleClickZoom.disable();
 
@@ -142,10 +152,14 @@ async function ensureView(): Promise<TerrainView> {
     const { TerrainView } = await import("./view3d/TerrainView");
     state.view = new TerrainView(els.view3dContainer);
     state.view.setExaggeration(Number(els.exaggeration.value));
+    state.view.setContoursVisible(els.contours.checked);
     wire3dPointer(state.view);
   }
-  if (state.grid && state.renderer && state.view.gridId !== state.grid.id)
+  if (state.grid && state.renderer && state.view.gridId !== state.grid.id) {
     state.view.setGrid(state.grid, state.renderer.canvas);
+    updateContourLabel();
+  }
+  updateWindsock();
   return state.view;
 }
 
@@ -277,6 +291,7 @@ async function generateGrid() {
     state.renderer = new GridRenderer(grid, state.fuels);
     showGridOnMap(state.renderer, gridQuad(grid));
     state.view?.setGrid(grid, state.renderer.canvas);
+    updateContourLabel();
     els.tab3d.disabled = false;
     els.tab3d.title = "";
     redraw();
@@ -391,7 +406,8 @@ async function startSimulation() {
     const w = state.grid.width;
     const ignitions: CellRef[] = [...state.pending].map((i) => ({ x: i % w, y: Math.floor(i / w) }));
     const snapshot = await api.createSimulation(state.grid.id, readWeather(), ignitions);
-    state.sim = { id: snapshot.id, frame: FireFrame.fromSnapshot(snapshot.frame, snapshot.tick) };
+    state.sim = { id: snapshot.id, frame: FireFrame.fromSnapshot(snapshot.frame, snapshot.tick), weather: snapshot.weather };
+    updateWindsock();
     state.pending.clear();
     renderStats(snapshot.stats, snapshot.tick, snapshot.elapsedSeconds);
     els.ignitionInfo.textContent = "Fire started. Play or Step to advance; click the grid to add fires.";
@@ -468,6 +484,7 @@ async function discardSimulation() {
     state.sim = null;
     api.deleteSimulation(id).catch(() => {}); // best effort: the server also expires idle sessions
   }
+  updateWindsock();
   renderStats(null, 0, 0);
 }
 
@@ -535,6 +552,63 @@ function describeCell(cell: CellRef): string {
   return text;
 }
 
+// ---------- Wind sock, contours ----------
+
+/** The wind sock shows the running simulation's weather, or the Weather inputs before Start. */
+function updateWindsock() {
+  if (!state.view) return;
+  const w = state.sim?.weather ?? readWeather();
+  if (Number.isFinite(w.windFromDegrees) && Number.isFinite(w.windSpeedKmh))
+    state.view.setWind(w.windFromDegrees, Math.max(0, w.windSpeedKmh));
+}
+
+function updateContourLabel() {
+  const interval = state.view?.contourInterval ?? 0;
+  els.contourInterval.textContent = interval ? `every ${interval} m (bold: ${interval * 5} m)` : "";
+}
+
+// ---------- Keyboard shortcuts (same keys as the console app) ----------
+
+/** Cycle order shared with the console's ConsoleRenderer.CycleOrder. */
+const LAYER_CYCLE: BaseLayer[] = ["fire", "vegetation", "height", "moisture", "heat"];
+const LAYER_KEYS: Record<string, BaseLayer> = { f: "fire", v: "vegetation", h: "height", m: "moisture", t: "heat" };
+
+function setLayer(layer: BaseLayer) {
+  if (els.layer.value === layer) return;
+  els.layer.value = layer;
+  onLayerChanged();
+}
+
+function onLayerChanged() {
+  if (els.layer.value === "moisture" && !state.sim)
+    els.hoverInfo.textContent = "Moisture data appears once the simulation is started.";
+  redraw();
+}
+
+function onKeyDown(e: KeyboardEvent) {
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  const target = e.target as HTMLElement | null;
+  if (target && ["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName)) return; // typing in a field
+
+  const key = e.key.toLowerCase();
+  if (key in LAYER_KEYS) {
+    setLayer(LAYER_KEYS[key]);
+  } else if (key === "c") {
+    const i = LAYER_CYCLE.indexOf(els.layer.value as BaseLayer);
+    const step = e.shiftKey ? -1 : 1;
+    setLayer(LAYER_CYCLE[(i + step + LAYER_CYCLE.length) % LAYER_CYCLE.length]);
+  } else if (e.key === " ") {
+    if (target?.tagName === "BUTTON") return; // the focused button already reacts to Space
+    if (els.play.disabled) return;
+    els.play.click();
+  } else if (e.key === "ArrowRight") {
+    if (!els.step.disabled) void stepOnce();
+  } else {
+    return;
+  }
+  e.preventDefault();
+}
+
 // ---------- Wiring ----------
 
 map.on("click", (e) => {
@@ -556,7 +630,11 @@ $("source").addEventListener("change", updatePreview);
 document.querySelectorAll<HTMLInputElement>('input[name="click-mode"]').forEach((r) =>
   r.addEventListener("change", () => setClickMode(r.value as ClickMode)),
 );
-$("wind-dir").addEventListener("input", updateWindArrow);
+$("wind-dir").addEventListener("input", () => {
+  updateWindArrow();
+  updateWindsock();
+});
+$("wind-speed").addEventListener("input", updateWindsock);
 
 els.generate.addEventListener("click", () => void generateGrid());
 els.start.addEventListener("click", () => void startSimulation());
@@ -569,11 +647,7 @@ els.play.addEventListener("click", () => {
   void playLoop();
 });
 
-els.layer.addEventListener("change", () => {
-  if (els.layer.value === "moisture" && !state.sim)
-    els.hoverInfo.textContent = "Moisture data appears once the simulation is started.";
-  redraw();
-});
+els.layer.addEventListener("change", onLayerChanged);
 els.hillshade.addEventListener("change", redraw);
 els.opacity.addEventListener("input", () => {
   if (map.getLayer("grid")) map.setPaintProperty("grid", "raster-opacity", Number(els.opacity.value));
@@ -591,6 +665,8 @@ els.exaggeration.addEventListener("input", () => {
   state.view?.setExaggeration(k);
 });
 els.projection.addEventListener("change", () => state.view?.setProjection(els.projection.value as Projection));
+els.contours.addEventListener("change", () => state.view?.setContoursVisible(els.contours.checked));
+window.addEventListener("keydown", onKeyDown);
 document.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((b) =>
   b.addEventListener("click", () => state.view?.setPreset(b.dataset.preset as CameraPreset)),
 );

@@ -1,5 +1,5 @@
-// Geometry for the 3D terrain block: a relief surface on top, soil-strata walls on the four
-// cut faces and a flat base, like a geological block diagram. Pure functions over typed arrays,
+// Geometry for the 3D terrain block: a relief surface on top, plain walls on the four cut faces
+// and a flat base, like a diorama or block diagram. Pure functions over typed arrays,
 // no WebGL, so they can be unit tested.
 //
 // World frame (metres): x = east (grid x), z = south (grid y), y = up.
@@ -24,9 +24,16 @@ export interface MeshArrays {
 
 export interface BlockGeometry {
   /** Top surface. UVs map exactly onto the grid canvas (u = x / W, v = y / H, no flip). */
-  top: MeshArrays & { uvs: Float32Array; columns: number; rows: number; step: number };
-  /** Walls plus base, with per-vertex sRGB colours (0–1) for the soil strata. */
-  sides: MeshArrays & { colors: Float32Array };
+  top: MeshArrays & {
+    uvs: Float32Array;
+    columns: number;
+    rows: number;
+    step: number;
+    /** Terrain height in metres at each top vertex (same order as positions), for contouring. */
+    heights: Float32Array;
+  };
+  /** Walls plus base, all drawn in one colour (WALL_COLOR). */
+  sides: MeshArrays;
   /** Line segment pairs outlining the block. */
   outline: Float32Array;
   baseDepth: number;
@@ -37,13 +44,8 @@ export interface BlockGeometry {
 /** Largest number of mesh segments along one side; larger grids are decimated (the texture keeps full detail). */
 export const MAX_SEGMENTS_PER_SIDE = 512;
 
-// Soil strata (sRGB). Thicknesses are fractions of baseDepth, measured down from the surface.
-export const STRATA = {
-  topsoil: { color: [0.23, 0.17, 0.12], to: 0.1 },
-  subsoil: { color: [0.48, 0.34, 0.2], colorDeep: [0.42, 0.29, 0.17], to: 0.42 },
-  bedrock: { color: [0.55, 0.53, 0.5], colorDeep: [0.36, 0.35, 0.33] },
-  base: [0.2, 0.19, 0.18],
-} as const;
+/** Single colour of the walls and base (neutral earth tone): no layering is implied. */
+export const WALL_COLOR = 0x6e604f;
 
 /**
  * Heights at cell corners, (W+1) × (H+1), row-major. Each corner is the mean of the up-to-4 cells
@@ -112,6 +114,7 @@ export function buildBlock(input: BlockInput): BlockGeometry {
   const rows = ys.length;
   const topPos = new Float32Array(columns * rows * 3);
   const topUv = new Float32Array(columns * rows * 2);
+  const topHeights = new Float32Array(columns * rows);
   let topMax = 0;
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < columns; i++) {
@@ -120,6 +123,7 @@ export function buildBlock(input: BlockInput): BlockGeometry {
       topMax = Math.max(topMax, y);
       topPos.set([xs[i] * d, y, ys[j] * d], v * 3);
       topUv.set([xs[i] / W, ys[j] / H], v * 2);
+      topHeights[v] = corners[ys[j] * (W + 1) + xs[i]];
     }
   }
   const topIdx = new Uint32Array((columns - 1) * (rows - 1) * 6);
@@ -144,18 +148,6 @@ export function buildBlock(input: BlockInput): BlockGeometry {
   for (const cx of [...xs].reverse().slice(1)) perimeter.push([cx, H]); // south edge, east → west
   for (const cy of [...ys].reverse().slice(1, -1)) perimeter.push([0, cy]); // west edge, south → north (NW closes the loop below)
 
-  // Each column has 6 vertices (strata boundaries duplicated for crisp colour bands):
-  // surface, topsoil bottom | subsoil top, subsoil bottom | bedrock top, base.
-  const top1 = STRATA.topsoil.to * baseDepth;
-  const top2 = STRATA.subsoil.to * baseDepth;
-  const columnColors = [
-    STRATA.topsoil.color, STRATA.topsoil.color,
-    STRATA.subsoil.color, STRATA.subsoil.colorDeep,
-    STRATA.bedrock.color, STRATA.bedrock.colorDeep,
-  ];
-  const VERTS_PER_COLUMN = 6;
-  const bands: [number, number][] = [[0, 1], [2, 3], [4, 5]];
-
   // Walls are built edge by edge so each edge gets its own vertices (sharp corners, flat normals).
   const edges: [number, number][][] = [];
   {
@@ -173,27 +165,21 @@ export function buildBlock(input: BlockInput): BlockGeometry {
     edges.push(current);
   }
 
+  // Each wall column has 2 vertices: the surface point and the base point below it.
   const sidePos: number[] = [];
-  const sideCol: number[] = [];
   const sideIdx: number[] = [];
   for (const edge of edges) {
     const first = sidePos.length / 3;
     for (const [cx, cy] of edge) {
-      const s = cornerY(cx, cy);
-      const ys6 = [s, s - top1, s - top1, s - top2, s - top2, -baseDepth];
-      for (let r = 0; r < VERTS_PER_COLUMN; r++) {
-        sidePos.push(cx * d, ys6[r], cy * d);
-        sideCol.push(...columnColors[r]);
-      }
+      sidePos.push(cx * d, cornerY(cx, cy), cy * d);
+      sidePos.push(cx * d, -baseDepth, cy * d);
     }
     for (let i = 0; i < edge.length - 1; i++) {
-      for (const [r0, r1] of bands) {
-        const a = first + i * VERTS_PER_COLUMN + r0; // this column, upper
-        const b = first + (i + 1) * VERTS_PER_COLUMN + r0; // next column, upper
-        const c = first + i * VERTS_PER_COLUMN + r1; // this column, lower
-        const e = first + (i + 1) * VERTS_PER_COLUMN + r1; // next column, lower
-        sideIdx.push(a, b, c, b, e, c);
-      }
+      const a = first + i * 2; // this column, surface
+      const b = a + 2; // next column, surface
+      const c = a + 1; // this column, base
+      const e = b + 1; // next column, base
+      sideIdx.push(a, b, c, b, e, c);
     }
   }
 
@@ -201,7 +187,6 @@ export function buildBlock(input: BlockInput): BlockGeometry {
   const baseFirst = sidePos.length / 3;
   for (const [x, z] of [[0, 0], [sizeX, 0], [sizeX, sizeZ], [0, sizeZ]]) {
     sidePos.push(x, -baseDepth, z);
-    sideCol.push(...STRATA.base);
   }
   sideIdx.push(baseFirst, baseFirst + 1, baseFirst + 3, baseFirst + 1, baseFirst + 2, baseFirst + 3);
 
@@ -222,8 +207,8 @@ export function buildBlock(input: BlockInput): BlockGeometry {
   }
 
   return {
-    top: { positions: topPos, uvs: topUv, indices: topIdx, columns, rows, step },
-    sides: { positions: new Float32Array(sidePos), colors: new Float32Array(sideCol), indices: new Uint32Array(sideIdx) },
+    top: { positions: topPos, uvs: topUv, indices: topIdx, columns, rows, step, heights: topHeights },
+    sides: { positions: new Float32Array(sidePos), indices: new Uint32Array(sideIdx) },
     outline: new Float32Array(outline),
     baseDepth,
     size: { x: sizeX, z: sizeZ, top: topMax },

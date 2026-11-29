@@ -77,6 +77,11 @@ while (true)
             case ConsoleKey.T:
                 currentOverlay = OverlayMode.Heatmap;
                 break;
+            case ConsoleKey.C:
+                // Cycle the view modes; Shift+C goes back (same keys as the web app).
+                bool back = (key.Modifiers & ConsoleModifiers.Shift) != 0;
+                currentOverlay = ConsoleRenderer.Cycle(currentOverlay, back ? -1 : 1);
+                break;
             case ConsoleKey.Spacebar:
                 if (isPaused)
                     isPaused = false;

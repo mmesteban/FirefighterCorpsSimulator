@@ -1,7 +1,10 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { CellRef, Grid } from "../api";
-import { buildBlock, uvToCell, type BlockGeometry } from "./terrainMesh";
+import { createCompass, compassVectors, type Vec2, type Vec3 } from "./compass";
+import { buildContours, niceContourInterval } from "./contours";
+import { buildBlock, uvToCell, WALL_COLOR, type BlockGeometry } from "./terrainMesh";
+import { createWindsock } from "./windsock";
 
 export type Projection = "ortho" | "perspective";
 export type CameraPreset = "se" | "sw" | "ne" | "nw" | "top";
@@ -19,8 +22,6 @@ const PRESETS: Record<CameraPreset, { azimuth: number; elevation: number }> = {
   top: { azimuth: 0, elevation: (89.9 * Math.PI) / 180 }, // north up on screen
 };
 
-const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
-
 /**
  * Axonometric 3D view of the grid as a cut-out terrain block. The top surface is textured with the
  * same canvas GridRenderer paints for the 2D map, so every layer and the fire animation show up
@@ -36,6 +37,11 @@ export class TerrainView {
   private readonly block = new THREE.Group();
   private readonly raycaster = new THREE.Raycaster();
   private readonly resizeObserver: ResizeObserver;
+  private readonly compass: { update: (v: ReturnType<typeof compassVectors>) => void };
+  private readonly contourGroup = new THREE.Group();
+  private windsock: ReturnType<typeof createWindsock> | null = null;
+  private wind = { fromDeg: 0, speedKmh: 0 };
+  private interval = 0;
 
   private grid: Grid | null = null;
   private texture: THREE.CanvasTexture | null = null;
@@ -65,6 +71,7 @@ export class TerrainView {
     fill.position.set(1, 0.3, 1);
     this.scene.add(fill);
     this.scene.add(this.block);
+    this.block.add(this.contourGroup);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
@@ -75,6 +82,8 @@ export class TerrainView {
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
+
+    this.compass = createCompass(container, () => this.setPreset("top"));
   }
 
   get canvas(): HTMLCanvasElement {
@@ -110,6 +119,23 @@ export class TerrainView {
     if (!(factor > 0) || factor === this.exaggeration) return;
     this.exaggeration = factor;
     if (this.grid) this.rebuild();
+  }
+
+  /** Wind shown by the wind sock: meteorological "from" direction and speed. */
+  setWind(windFromDegrees: number, windSpeedKmh: number): void {
+    this.wind = { fromDeg: windFromDegrees, speedKmh: windSpeedKmh };
+    this.windsock?.setWind(windFromDegrees, windSpeedKmh);
+    this.requestRender();
+  }
+
+  setContoursVisible(visible: boolean): void {
+    this.contourGroup.visible = visible;
+    this.requestRender();
+  }
+
+  /** Current contour interval in metres (0 before a grid is shown). */
+  get contourInterval(): number {
+    return this.interval;
   }
 
   get projection(): Projection {
@@ -215,21 +241,23 @@ export class TerrainView {
     top.setAttribute("uv", new THREE.BufferAttribute(g.top.uvs, 2));
     top.setIndex(new THREE.BufferAttribute(g.top.indices, 1));
     top.computeVertexNormals();
-    this.topMesh = new THREE.Mesh(top, new THREE.MeshLambertMaterial({ map: this.texture }));
+    // Polygon offset pushes the surface slightly back so contour lines drawn on it never z-fight.
+    const topMaterial = new THREE.MeshLambertMaterial({ map: this.texture, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    this.topMesh = new THREE.Mesh(top, topMaterial);
 
     const sides = new THREE.BufferGeometry();
     sides.setAttribute("position", new THREE.BufferAttribute(g.sides.positions, 3));
-    const linear = g.sides.colors.map(srgbToLinear); // vertex colours are in linear space
-    sides.setAttribute("color", new THREE.BufferAttribute(linear, 3));
     sides.setIndex(new THREE.BufferAttribute(g.sides.indices, 1));
     sides.computeVertexNormals();
-    const sideMesh = new THREE.Mesh(sides, new THREE.MeshLambertMaterial({ vertexColors: true }));
+    const sideMesh = new THREE.Mesh(sides, new THREE.MeshLambertMaterial({ color: WALL_COLOR }));
 
     const outlineGeo = new THREE.BufferGeometry();
     outlineGeo.setAttribute("position", new THREE.BufferAttribute(g.outline, 3));
     const outline = new THREE.LineSegments(outlineGeo, new THREE.LineBasicMaterial({ color: 0x0d0d0d, transparent: true, opacity: 0.7 }));
 
     this.block.add(this.topMesh, sideMesh, outline);
+    this.buildContours(g, grid);
+    this.buildWindsock(g, grid);
     // Centre the block horizontally on the origin; the orbit target sits at its mid-height.
     this.block.position.set(-g.size.x / 2, 0, -g.size.z / 2);
 
@@ -244,12 +272,55 @@ export class TerrainView {
     this.requestRender();
   }
 
+  private buildContours(g: BlockGeometry, grid: Grid): void {
+    this.interval = niceContourInterval(grid.maxHeight - grid.minHeight);
+    const lines = buildContours({
+      positions: g.top.positions,
+      heights: g.top.heights,
+      indices: g.top.indices,
+      minHeight: grid.minHeight,
+      exaggeration: this.exaggeration,
+      interval: this.interval,
+    });
+    const add = (segments: Float32Array, opacity: number) => {
+      if (segments.length === 0) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(segments, 3));
+      this.contourGroup.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x1a140e, transparent: true, opacity })));
+    };
+    add(lines.normal, 0.35);
+    add(lines.index, 0.75);
+  }
+
+  private buildWindsock(g: BlockGeometry, grid: Grid): void {
+    const poleHeight = 0.06 * Math.max(g.size.x, g.size.z);
+    this.windsock = createWindsock(poleHeight);
+    // Stand it on the north-west top corner (block-local origin), on the surface there.
+    const nwHeight = (g.top.heights[0] - grid.minHeight) * this.exaggeration;
+    this.windsock.group.position.set(0, nwHeight, 0);
+    this.windsock.setWind(this.wind.fromDeg, this.wind.speedKmh);
+    this.block.add(this.windsock.group);
+  }
+
   private clearBlock(): void {
+    const disposeObject = (obj: THREE.Object3D) => {
+      const o = obj as THREE.Mesh | THREE.LineSegments;
+      o.geometry?.dispose();
+      (o.material as THREE.Material | undefined)?.dispose(); // the texture is shared and disposed separately
+    };
+    for (const child of [...this.contourGroup.children]) {
+      this.contourGroup.remove(child);
+      disposeObject(child);
+    }
+    if (this.windsock) {
+      this.block.remove(this.windsock.group);
+      this.windsock.dispose();
+      this.windsock = null;
+    }
     for (const child of [...this.block.children]) {
+      if (child === this.contourGroup) continue;
       this.block.remove(child);
-      const obj = child as THREE.Mesh | THREE.LineSegments;
-      obj.geometry.dispose();
-      (obj.material as THREE.Material).dispose(); // the texture is shared and disposed separately
+      disposeObject(child);
     }
     this.topMesh = null;
   }
@@ -292,6 +363,21 @@ export class TerrainView {
       if (!this.visible) return;
       this.controls.update(); // advances damping; emits "change" (→ next frame) while still moving
       this.renderer.render(this.scene, this.camera);
+      this.updateCompass();
     });
+  }
+
+  /** Points the corner gizmo's rose along the projected north/east/south/west at the orbit target. */
+  private updateCompass(): void {
+    const canvas = this.renderer.domElement;
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    const v = new THREE.Vector3();
+    const project = (p: Vec3): Vec2 => {
+      v.set(p[0], p[1], p[2]).project(this.camera);
+      return [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h];
+    };
+    const t = this.controls.target;
+    this.compass.update(compassVectors(project, [t.x, t.y, t.z], this.radius * 0.25));
   }
 }
