@@ -91,3 +91,60 @@ footer { font-size: 10px; color: var(--muted); border-top: 1px solid var(--borde
 footer p { margin: 0 0 4px; }
 
 .maplibregl-canvas { cursor: crosshair; }
+
+/* ---------- Viewport: Map | 3D tabs ---------- */
+#viewport { flex: 1; height: 100%; position: relative; min-width: 0; }
+#map, #view3d { position: absolute; inset: 0; }
+/* ASCII text above the map canvas, below the controls; clicks and hover go through to the map. */
+.ascii-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#view3d canvas { display: block; cursor: grab; }
+#view3d canvas:active { cursor: grabbing; }
+[hidden] { display: none !important; }
+
+.tabs {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  background: rgba(31, 34, 41, 0.92);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px;
+  gap: 3px;
+}
+.tabs button { border: none; background: transparent; padding: 5px 18px; }
+.tabs button.active { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+
+.presets button { flex: 1; padding: 5px 0; }
+#exaggeration-value { color: var(--text); }
+
+/* ---------- Keyboard hint ---------- */
+.keys { margin: 0 0 8px; line-height: 1.7; }
+kbd {
+  font: 11px/1 ui-monospace, Consolas, monospace;
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* ---------- 3D compass gizmo ---------- */
+.compass-gizmo {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  cursor: pointer;
+  background: rgba(31, 34, 41, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+}
+.compass-gizmo .ring { fill: none; stroke: #8a909a; stroke-width: 1.2; }
+.compass-gizmo .needle-n { fill: var(--accent); }
+.compass-gizmo .needle-s { fill: #9aa0aa; opacity: 0.7; }
+.compass-gizmo .ticks { stroke: #8a909a; stroke-width: 1.5; }
+.compass-gizmo .label { fill: var(--accent); font: 700 12px system-ui, sans-serif; }
+.compass-gizmo:hover { border-color: var(--accent); }

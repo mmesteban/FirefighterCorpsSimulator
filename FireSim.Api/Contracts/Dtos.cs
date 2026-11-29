@@ -59,6 +59,8 @@ namespace FireSim.Api.Contracts
         string Id,
         string DisplayName,
         string Color,
+        /// <summary>Single character the console app draws for this fuel (used by the web's ASCII mode).</summary>
+        string Symbol,
         bool Burnable,
         float FuelLoad,
         /// <summary>Null for fuels that never ignite.</summary>
@@ -87,8 +89,11 @@ namespace FireSim.Api.Contracts
         int Burned,
         double BurnedAreaHectares);
 
-    /// <summary>Full state of every cell. <see cref="States"/> holds <see cref="FireState"/> values as integers.</summary>
-    public sealed record FrameDto(int[] States, float[] Heat);
+    /// <summary>
+    /// Full state of every cell. <see cref="States"/> holds <see cref="FireState"/> values as integers;
+    /// <see cref="Moisture"/> is fuel moisture normalised 0–1 (FMC / 35 %, see Cell.Moisture).
+    /// </summary>
+    public sealed record FrameDto(int[] States, float[] Heat, float[] Moisture);
 
     public sealed record SimulationResponse(
         string Id,
@@ -104,8 +109,9 @@ namespace FireSim.Api.Contracts
         FrameDto Frame);
 
     /// <summary>
-    /// Cells whose state or heat changed since the previous update sent for this simulation
-    /// (<see cref="FromTick"/>). Parallel arrays: Indices[i] (row-major) has state States[i] and heat Heat[i].
+    /// Cells whose state, heat or moisture changed since the previous update sent for this simulation
+    /// (<see cref="FromTick"/>). Parallel arrays: Indices[i] (row-major) has state States[i], heat Heat[i]
+    /// and moisture Moisture[i].
     /// If a client misses an update, GET the simulation to resynchronise from a full frame.
     /// </summary>
     public sealed record FrameDeltaResponse(
@@ -118,5 +124,6 @@ namespace FireSim.Api.Contracts
         int[] Indices,
         int[] States,
         float[] Heat,
+        float[] Moisture,
         CellRef[]? Ignored = null);
 }

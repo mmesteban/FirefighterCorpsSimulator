@@ -14,8 +14,12 @@ namespace FireSim.Api.Services
         /// <summary>Heat changes smaller than this are not worth sending.</summary>
         public const float HeatEpsilon = 0.05f;
 
+        /// <summary>Moisture changes smaller than this (normalised 0–1) are not worth sending.</summary>
+        public const float MoistureEpsilon = 0.005f;
+
         private readonly int[] _sentStates;
         private readonly float[] _sentHeat;
+        private readonly float[] _sentMoisture;
         private long _sentTick;
 
         public string GridId { get; }
@@ -31,6 +35,7 @@ namespace FireSim.Api.Services
             int n = simulation.Map.Width * simulation.Map.Height;
             _sentStates = new int[n];
             _sentHeat = new float[n];
+            _sentMoisture = new float[n];
             CaptureFrame(); // baseline = initial state
         }
 
@@ -45,9 +50,10 @@ namespace FireSim.Api.Services
                     int i = y * map.Width + x;
                     _sentStates[i] = (int)cell.FireState;
                     _sentHeat[i] = Round(cell.Heat);
+                    _sentMoisture[i] = RoundMoisture(cell.Moisture);
                 }
             _sentTick = Simulation.CurrentTick;
-            return new FrameDto((int[])_sentStates.Clone(), (float[])_sentHeat.Clone());
+            return new FrameDto((int[])_sentStates.Clone(), (float[])_sentHeat.Clone(), (float[])_sentMoisture.Clone());
         }
 
         /// <summary>Cells changed since the last frame or delta; becomes the new baseline. Call inside <see cref="Gate"/>.</summary>
@@ -57,6 +63,7 @@ namespace FireSim.Api.Services
             var indices = new List<int>();
             var states = new List<int>();
             var heat = new List<float>();
+            var moisture = new List<float>();
 
             for (int y = 0; y < map.Height; y++)
                 for (int x = 0; x < map.Width; x++)
@@ -65,21 +72,25 @@ namespace FireSim.Api.Services
                     int i = y * map.Width + x;
                     int state = (int)cell.FireState;
                     float h = Round(cell.Heat);
-                    if (state == _sentStates[i] && MathF.Abs(h - _sentHeat[i]) < HeatEpsilon)
+                    float m = RoundMoisture(cell.Moisture);
+                    if (state == _sentStates[i] && MathF.Abs(h - _sentHeat[i]) < HeatEpsilon
+                        && MathF.Abs(m - _sentMoisture[i]) < MoistureEpsilon)
                         continue;
 
                     _sentStates[i] = state;
                     _sentHeat[i] = h;
+                    _sentMoisture[i] = m;
                     indices.Add(i);
                     states.Add(state);
                     heat.Add(h);
+                    moisture.Add(m);
                 }
 
             long fromTick = _sentTick;
             _sentTick = Simulation.CurrentTick;
             var stats = ComputeStats();
             return new FrameDeltaResponse(simulationId, fromTick, Simulation.CurrentTick, Simulation.ElapsedTime.TotalSeconds,
-                stats, stats.Burning > 0 || stats.Heating > 0, indices.ToArray(), states.ToArray(), heat.ToArray(), ignored);
+                stats, stats.Burning > 0 || stats.Heating > 0, indices.ToArray(), states.ToArray(), heat.ToArray(), moisture.ToArray(), ignored);
         }
 
         public SimulationStatsDto ComputeStats()
@@ -101,5 +112,6 @@ namespace FireSim.Api.Services
         }
 
         private static float Round(float heat) => MathF.Round(heat, 2);
+        private static float RoundMoisture(float moisture) => MathF.Round(moisture, 3);
     }
 }

@@ -59,7 +59,9 @@ namespace FireSim.Tests.Api
             Assert.False(rock.Burnable);
             Assert.Null(rock.IgnitionThreshold);
             Assert.Matches("^#[0-9a-f]{6}$", rock.Color);
+            Assert.Equal("#", rock.Symbol); // the console character, for the web's ASCII mode
             Assert.Contains(fuels!, f => f.Id == "grass" && f.Burnable && f.IgnitionThreshold > 0);
+            Assert.All(fuels!, f => Assert.Equal(1, f.Symbol.Length));
         }
 
         [Fact]
@@ -115,6 +117,10 @@ namespace FireSim.Tests.Api
 
             int[] states = sim.Frame.States;
             float[] heat = sim.Frame.Heat;
+            float[] moisture = sim.Frame.Moisture;
+            float[] initialMoisture = (float[])moisture.Clone();
+            Assert.Equal(states.Length, moisture.Length);
+            Assert.All(moisture, m => Assert.InRange(m, 0f, 1f));
             long tick = 0;
 
             foreach (int ticks in new[] { 1, 3, 5, 10 })
@@ -128,14 +134,22 @@ namespace FireSim.Tests.Api
                 {
                     states[delta.Indices[k]] = delta.States[k];
                     heat[delta.Indices[k]] = delta.Heat[k];
+                    moisture[delta.Indices[k]] = delta.Moisture[k];
                 }
+                Assert.Equal(delta.Indices.Length, delta.Moisture.Length);
             }
 
             var snapshot = await _client.GetFromJsonAsync<SimulationResponse>($"/api/simulations/{sim.Id}", Json);
             Assert.Equal(tick, snapshot!.Tick);
             Assert.Equal(snapshot.Frame.States, states);
             for (int i = 0; i < heat.Length; i++)
+            {
                 Assert.True(MathF.Abs(snapshot.Frame.Heat[i] - heat[i]) < 0.05f + 1e-4f, $"heat mismatch at {i}");
+                Assert.True(MathF.Abs(snapshot.Frame.Moisture[i] - moisture[i]) < 0.005f + 1e-4f, $"moisture mismatch at {i}");
+            }
+
+            // Fire pre-dries the unburnt fuel it heats, so some cells must now be drier than at the start.
+            Assert.Contains(Enumerable.Range(0, heat.Length), i => snapshot.Frame.Moisture[i] < initialMoisture[i] - 0.005f);
 
             Assert.True(snapshot.Stats.Burned + snapshot.Stats.Burning > 1, "fire should have spread");
             Assert.Equal(19 * 60, snapshot.ElapsedSeconds);

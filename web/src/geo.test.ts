@@ -53,15 +53,18 @@ describe("grid geometry", () => {
 
 describe("FireFrame", () => {
   it("applies consecutive deltas and rejects gaps", () => {
-    const frame = FireFrame.fromSnapshot({ states: [0, 0, 2, 0], heat: [0, 0, 100, 0] }, 0);
+    const frame = FireFrame.fromSnapshot({ states: [0, 0, 2, 0], heat: [0, 0, 100, 0], moisture: [0.2, 0.2, 0.2, 0.2] }, 0);
     const stats = { unburned: 0, heating: 0, burning: 0, cooling: 0, burned: 0, burnedAreaHectares: 0 };
     const delta = (fromTick: number, tick: number, indices: number[], states: number[], heat: number[]) => ({
       simulationId: "s", fromTick, tick, elapsedSeconds: tick * 60, stats, fireActive: true, indices, states, heat,
+      moisture: indices.map(() => 0.1),
     });
 
     expect(frame.apply(delta(0, 1, [1, 3], [1, 1], [5, 6]))).toBe(true);
     expect(Array.from(frame.states)).toEqual([0, 1, 2, 1]);
     expect(frame.heat[3]).toBeCloseTo(6);
+    expect(frame.moisture[3]).toBeCloseTo(0.1);
+    expect(frame.moisture[0]).toBeCloseTo(0.2);
 
     expect(frame.apply(delta(5, 6, [0], [2], [100]))).toBe(false); // gap: unchanged
     expect(frame.states[0]).toBe(0);

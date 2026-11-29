@@ -25,6 +25,7 @@
     <ProjectReference Include="..\FireSim.Core\FireSim.Core.csproj" />
     <ProjectReference Include="..\FireSim.Terrain\FireSim.Terrain.csproj" />
     <ProjectReference Include="..\FireSim.Api\FireSim.Api.csproj" />
+    <ProjectReference Include="..\FireSim.Console\FireSim.Console.csproj" />
   </ItemGroup>
 
 </Project>
